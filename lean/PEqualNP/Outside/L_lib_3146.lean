@@ -1,7 +1,7 @@
 import PEqualNP.Defs
 
 
-namespace PairTaps3146
+namespace PEqualNP.Outside.L_lib_3146
 open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.MetaComplexity.NestedCover
 def advance (w : List Bool) (g : Gate) := w ++ [g.op.eval (g.inputs.map fun i => w.getD i false)]
 def run (gs : List Gate) (w : List Bool) := gs.foldl advance w
@@ -86,11 +86,6 @@ theorem select {s : Nat → Col α} {d : Bool} {g : Gate} (v : validGate g)
       have h := ex rfl i a
       cases d <;> cases e : s i none <;> cases f : s i (some a) <;> simp_all [changed,value,GateOp.eval]
   · simp at lg
-end PairTaps3146
-
-
-namespace PairTaps3146
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.MetaComplexity.NestedCover
 variable {α : Type} [Fintype α] [DecidableEq α]
 
 def cap (d : Bool) (s : Nat → Col α) (k : Nat) :=
@@ -188,11 +183,6 @@ theorem tapBound {d : Bool} (w : Option α → List Bool) (n : Nat) (len : ∀ a
     exact ⟨base,allChange a⟩
   change (({tap} : Finset Nat).biUnion (fun i => changed d (s i))).card ≤ _ at h
   simpa [all] using h
-end PairTaps3146
-
-
-namespace PairTaps3146
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.MetaComplexity.NestedCover
 
 def realizes (m : Nat) (C : Circuit) := FanInTwo C ∧ ReadsBack (2*m+2) C ∧
   ∃ p q : Fin (2*m+2+C.size), ∀ x y : Fin m → Bool,
@@ -273,11 +263,6 @@ theorem lower {m : Nat} (C : Circuit) (real : realizes m C) (one : PEqualNP.NotB
   have total := bill C.gates
   change _ ∧ _ ∧ _ ≤ C.gates.length
   omega
-end PairTaps3146
-
-
-namespace PairTaps3146
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.MetaComplexity.NestedCover
 def push (C : Circuit) (op : GateOp) (u v : Nat) : Circuit := ⟨C.gates++[⟨op,[u,v]⟩],0⟩
 def wire (C : Circuit) (z : List Bool) (i : Nat) := (C.wires z).getD i false
 def ready (n : Nat) (C : Circuit) := FanInTwo C ∧ ReadsBack n C ∧ PEqualNP.NotBracket.notCount C=0
@@ -361,10 +346,6 @@ theorem lowNext {m k : Nat} (lt : k<m) (x y : Fin m → Bool) :
     · exact ⟨i,by omega,h⟩
     · exact ⟨⟨k,lt⟩,by simp,h⟩
 
-end PairTaps3146
-
-namespace PairTaps3146
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.MetaComplexity.NestedCover
 
 /-- Extend both taps by sharing the next pair product between one AND and one OR. -/
 theorem build (m k : Nat) (hk : k+1≤m) :
@@ -445,7 +426,7 @@ theorem upper (m : Nat) (hm : 2≤m) : ∃ C, realizes m C ∧ PEqualNP.NotBrack
   refine ⟨C,⟨fan,back,⟨p,hp⟩,⟨q,hq⟩,?_⟩,nt,by omega⟩
   intro x y
   simpa [wire,input,high,low,show m-1+1=m by omega] using vals x y
-end PairTaps3146
+end PEqualNP.Outside.L_lib_3146
 
 
 theorem PEqualNP.Outside.L_lib_3146 : ∀ m : Nat, 2 ≤ m →
@@ -469,6 +450,6 @@ theorem PEqualNP.Outside.L_lib_3146 : ∀ m : Nat, 2 ≤ m →
   intro m hm
   dsimp only
   constructor
-  · exact PairTaps3146.upper m hm
+  · exact PEqualNP.Outside.L_lib_3146.upper m hm
   · intro C real one
-    exact PairTaps3146.lower C real one
+    exact PEqualNP.Outside.L_lib_3146.lower C real one
