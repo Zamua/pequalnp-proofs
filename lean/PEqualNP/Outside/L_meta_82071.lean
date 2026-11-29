@@ -2,7 +2,7 @@ import Mathlib
 import PEqualNP.Defs
 
 -- The signed circuit search is adapted from L_meta_15189.
-namespace PEqualNP.Outside.L_meta_82071_packed
+namespace PEqualNP.Outside.L_meta_82071
 
 section Live
 
@@ -2272,7 +2272,7 @@ theorem replacement (s : ℕ) (h : HasCircuitSize 6 Fk s) :
   rw [upper.2.1]
   omega
 
-end PEqualNP.Outside.L_meta_82071_packed
+end PEqualNP.Outside.L_meta_82071
 
 theorem PEqualNP.Outside.L_meta_82071 : ∀ s : ℕ, PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => Nat.testBit (4007717568 * 2 ^ 32 + 3974152320) (∑ i : Fin 6, if x i then 2 ^ (i : ℕ) else 0)) s → ∃ C : PEqualNP.CircuitLowerBounds.Circuit, PEqualNP.MetaComplexity.Monotone2 C ∧ C.size ≤ s ∧ ∀ x : Fin 6 → Bool, C.eval (List.ofFn x) = Nat.testBit (4007717568 * 2 ^ 32 + 3974152320) (∑ i : Fin 6, if x i then 2 ^ (i : ℕ) else 0) :=
-  PEqualNP.Outside.L_meta_82071_packed.replacement
+  PEqualNP.Outside.L_meta_82071.replacement
