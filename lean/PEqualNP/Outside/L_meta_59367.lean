@@ -1,18 +1,581 @@
 import Mathlib
-
 import PEqualNP.Defs
-
 import PEqualNP.Library.Helpers.GraphSampleDistance
 
-import PEqualNP.Outside.L_meta_53216
+-- Graph-fiber identities used in L_meta_56939 and L_meta_53216.
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
+open Finset
+open scoped Classical
 
-import PEqualNP.Outside.L_meta_56939
+variable {n c : ℕ} (color : Fin n → Fin c)
+
+noncomputable def comp (j : Fin c) : Finset (Fin n) := univ.filter (fun i => color i = j)
+noncomputable def nm (x : Finset (Fin n)) : Finset (Fin n) :=
+  x.filter (fun i => ¬ comp color (color i) ⊆ x)
+noncomputable def U (T : Finset (Fin c)) : Finset (Fin n) := univ.filter (fun i => color i ∈ T)
+noncomputable def fl (w : Finset (Fin n) → ℕ) (j : Fin c) : ℕ :=
+  ∑ x ∈ univ.filter (fun x => Disjoint x (comp color j)), min (w x) (w (x ∪ comp color j))
+noncomputable def ms (w : Finset (Fin n) → ℕ) (z : Finset (Fin n)) : ℕ :=
+  ∑ x ∈ univ.filter (fun x => nm color x = z), w x
+noncomputable def gp (w : Finset (Fin n) → ℕ) (f g : Finset (Fin n) → Bool) : ℕ :=
+  ∑ x ∈ univ.filter (fun x => f x ≠ g x), w x
+noncomputable def fr (z : Finset (Fin n)) : Finset (Fin c) :=
+  univ.filter (fun j => Disjoint z (comp color j))
+noncomputable def tt (x : Finset (Fin n)) : Finset (Fin c) := univ.filter (fun j => comp color j ⊆ x)
+noncomputable def ps (w : Finset (Fin n) → ℕ) (j : Fin c) : ℕ :=
+  ∑ x ∈ univ.filter (fun x => Disjoint x (comp color j)), (w x + w (x ∪ comp color j))
+
+theorem mem_comp {i : Fin n} {j : Fin c} : i ∈ comp color j ↔ color i = j := by simp [comp]
+
+theorem comp_ne (onto : Function.Surjective color) (j : Fin c) : (comp color j).Nonempty := by
+  obtain ⟨i, hi⟩ := onto j
+  exact ⟨i, (mem_comp color).2 hi⟩
+
+theorem comp_disj {j j' : Fin c} (h : j ≠ j') : Disjoint (comp color j) (comp color j') := by
+  rw [Finset.disjoint_left]
+  intro i hi hi'
+  rw [mem_comp] at hi hi'
+  exact h (hi.symm.trans hi')
+
+theorem mem_nm {i : Fin n} {x : Finset (Fin n)} :
+    i ∈ nm color x ↔ i ∈ x ∧ ¬ comp color (color i) ⊆ x := by simp [nm]
+
+theorem nm_sub (x : Finset (Fin n)) : nm color x ⊆ x := filter_subset _ _
+
+theorem nm_union {x : Finset (Fin n)} {j : Fin c} (h : Disjoint x (comp color j)) :
+    nm color (x ∪ comp color j) = nm color x := by
+  ext i
+  simp only [mem_nm, mem_union]
+  constructor
+  · rintro ⟨hi, hns⟩
+    rcases hi with hi | hi
+    · refine ⟨hi, fun hs => hns (hs.trans subset_union_left)⟩
+    · exfalso
+      apply hns
+      rw [(mem_comp color).1 hi]
+      exact subset_union_right
+  · rintro ⟨hi, hns⟩
+    refine ⟨Or.inl hi, fun hs => hns ?_⟩
+    have hij : color i ≠ j := by
+      intro e
+      exact Finset.disjoint_left.1 h hi ((mem_comp color).2 e)
+    intro k hk
+    rcases mem_union.1 (hs hk) with h1 | h1
+    · exact h1
+    · exfalso
+      exact hij (((mem_comp color).1 hk).symm.trans ((mem_comp color).1 h1))
+
+theorem nm_disj (x : Finset (Fin n)) (j : Fin c) :
+    Disjoint (nm color x) (comp color j) ↔ Disjoint x (comp color j) ∨ comp color j ⊆ x := by
+  constructor
+  · intro h
+    by_contra hn
+    push_neg at hn
+    obtain ⟨hd, hs⟩ := hn
+    rw [Finset.not_disjoint_iff] at hd
+    obtain ⟨i, hx, hc⟩ := hd
+    have hci := (mem_comp color).1 hc
+    have : i ∈ nm color x := by
+      rw [mem_nm, hci]
+      exact ⟨hx, hs⟩
+    exact Finset.disjoint_left.1 h this hc
+  · rintro (h | h)
+    · exact Finset.disjoint_of_subset_left (nm_sub color x) h
+    · rw [Finset.disjoint_left]
+      intro i hi hc
+      rw [mem_nm, (mem_comp color).1 hc] at hi
+      exact hi.2 h
+
+theorem dec (x : Finset (Fin n)) : x = nm color x ∪ U color (tt color x) := by
+  ext i
+  simp only [mem_union, mem_nm, U, tt, mem_filter, mem_univ, true_and]
+  constructor
+  · intro hi
+    by_cases h : comp color (color i) ⊆ x
+    · exact Or.inr h
+    · exact Or.inl ⟨hi, h⟩
+  · rintro (h | h)
+    · exact h.1
+    · exact h ((mem_comp color).2 rfl)
+
+theorem tt_fr (x : Finset (Fin n)) : tt color x ⊆ fr color (nm color x) := by
+  intro j hj
+  simp only [tt, fr, mem_filter, mem_univ, true_and] at hj ⊢
+  exact (nm_disj color x j).2 (Or.inr hj)
+
+theorem U_insert (j : Fin c) (T : Finset (Fin c)) :
+    U color (insert j T) = U color T ∪ comp color j := by
+  ext i
+  simp [U, comp, or_comm]
+
+theorem U_disj {j : Fin c} {T : Finset (Fin c)} (h : j ∉ T) : Disjoint (U color T) (comp color j) := by
+  rw [Finset.disjoint_left]
+  intro i hi hc
+  simp only [U, mem_filter, mem_univ, true_and] at hi
+  rw [(mem_comp color).1 hc] at hi
+  exact h hi
+
+theorem U_empty : U color (∅ : Finset (Fin c)) = ∅ := by
+  ext i
+  simp [U]
+
+theorem nm_orbit (z : Finset (Fin n)) (T : Finset (Fin c)) (hT : T ⊆ fr color z) :
+    nm color (z ∪ U color T) = nm color z := by
+  induction T using Finset.induction_on with
+  | empty => simp [U_empty]
+  | insert j T hj ih =>
+    have hT' : T ⊆ fr color z := (subset_insert _ _).trans hT
+    have hjz : Disjoint z (comp color j) := by
+      have := hT (mem_insert_self _ _)
+      simpa [fr] using this
+    have hd : Disjoint (z ∪ U color T) (comp color j) :=
+      disjoint_union_left.2 ⟨hjz, U_disj color hj⟩
+    rw [U_insert, ← union_assoc, nm_union color hd, ih hT']
+
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+variable {α : Type} [DecidableEq α]
+abbrev Row (α : Type) := Finset α
+theorem notBoth {B x : Row α} (ne : B.Nonempty) (l : Disjoint x B) : ¬ B⊆x := by
+  obtain ⟨a,ha⟩ := ne;exact fun h => Finset.disjoint_left.mp l (h ha) ha
+theorem loErase (x B : Row α) : Disjoint (x\B) B := Finset.sdiff_disjoint
+theorem recover {B x : Row α} (h : Disjoint x B) : (x∪B)\B=x := Finset.union_sdiff_cancel_right h
+theorem restore {B x : Row α} (h : B⊆x) : x\B∪B=x := Finset.sdiff_union_of_subset h
+theorem high (x B : Row α) : B⊆x∪B := Finset.subset_union_right
+theorem pairsSum (S : Finset (Row α)) (B : Row α) (ne : B.Nonempty)
+    (closed : ∀x,Disjoint x B → (x∈S ↔ x∪B∈S)) (f : Row α → ℕ) :
+    S.sum f=(S.filter (fun x => Disjoint x B)).sum (fun x => f x+f (x∪B))+
+      (S.filter (fun x => ¬Disjoint x B ∧ ¬B⊆x)).sum f := by
+  classical
+  let L := S.filter (fun x => Disjoint x B)
+  let H := S.filter (fun x => B⊆x)
+  let R := S.filter (fun x => ¬Disjoint x B ∧ ¬B⊆x)
+  have hi : H=L.image (fun x => x∪B) := by
+    ext x;simp only [H,L,Finset.mem_filter,Finset.mem_image]
+    constructor
+    · rintro ⟨inside,h⟩; have eq := restore h
+      exact ⟨x\B,⟨(closed _ (loErase _ _)).mpr (by rwa [eq]),loErase _ _⟩,eq⟩
+    · rintro ⟨y,⟨inside,h⟩,rfl⟩;exact ⟨(closed _ h).mp inside,high _ _⟩
+  have hl : Disjoint L H := Finset.disjoint_left.mpr (fun x h k => notBoth ne (Finset.mem_filter.mp h).2 (Finset.mem_filter.mp k).2)
+  have hr : Disjoint (L∪H) R := by
+    apply Finset.disjoint_left.mpr;intro x h k;rcases Finset.mem_union.mp h with l|u
+    · exact (Finset.mem_filter.mp k).2.1 (Finset.mem_filter.mp l).2
+    · exact (Finset.mem_filter.mp k).2.2 (Finset.mem_filter.mp u).2
+  have decomp : (L∪H)∪R=S := by ext x;simp [L,H,R];tauto
+  have inj : Set.InjOn (fun x : Row α => x∪B) L := by
+    intro x hx y hy h
+    simpa only [recover (Finset.mem_filter.mp hx).2,recover (Finset.mem_filter.mp hy).2] using congrArg (fun t : Row α => t\B) h
+  change S.sum f=L.sum _+R.sum f
+  calc
+    S.sum f = ((L∪H)∪R).sum f := by rw [decomp]
+    _ = (L.sum f+H.sum f)+R.sum f := by rw [Finset.sum_union hr,Finset.sum_union hl]
+    _ = _ := by rw [hi,Finset.sum_image inj,Finset.sum_add_distrib]
+theorem pairCompare (S : Finset (Row α)) (B : Row α) (ne : B.Nonempty)
+    (closed : ∀x,Disjoint x B → (x∈S ↔ x∪B∈S)) (f g : Row α → ℕ)
+    (pairs : ∀x∈S,Disjoint x B → f x+f (x∪B) ≤ g x+g (x∪B))
+    (other : ∀x∈S,¬Disjoint x B → ¬ B⊆x → f x≤g x) : S.sum f ≤ S.sum g := by
+  rw [pairsSum S B ne closed f,pairsSum S B ne closed g];apply Nat.add_le_add
+  · apply Finset.sum_le_sum; intro x h;exact pairs x (Finset.mem_filter.mp h).1 (Finset.mem_filter.mp h).2
+  · apply Finset.sum_le_sum; intro x h;obtain ⟨h,a,b⟩ := Finset.mem_filter.mp h;exact other x h a b
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+variable {α : Type} [DecidableEq α] [Fintype α]
+def lowSet (C : Row α) := Finset.univ.filter (fun x : Row α => Disjoint x C)
+def overlap (C : Row α) (w : Row α → Nat) := (lowSet C).sum (fun x => min (w x) (w (x∪C)))
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+abbrev Word (n : ℕ) := Finset (Fin n)
+def block (color : Fin n → Fin c) (j : Fin c) := Finset.univ.filter (fun i => color i=j)
+theorem inBlock (color : Fin n → Fin c) (a : Fin n) (j : Fin c) : a∈block color j ↔ color a=j := by simp [block]
+theorem blocksApart (color : Fin n → Fin c) {j k : Fin c} (ne : j≠k) : Disjoint (block color j) (block color k) := by
+  apply Finset.disjoint_left.mpr;intro a hj hk;exact ne (((inBlock _ _ _).mp hj).symm.trans ((inBlock _ _ _).mp hk))
+theorem blockNe {color : Fin n → Fin c} (onto : Function.Surjective color) (j) : (block color j).Nonempty := by
+  obtain ⟨a,h⟩ := onto j;exact ⟨a,(inBlock _ _ _).mpr h⟩
+noncomputable def norm (color : Fin n → Fin c) (x : Word n) := x.filter (fun i => ¬ block color (color i) ⊆ x)
+theorem normPair (color : Fin n → Fin c) (j : Fin c) {x : Word n} (l : Disjoint x (block color j)) :
+    norm color (x∪block color j)=norm color x := by
+  ext i; by_cases s : color i=j
+  · have no : i∉x := fun hi => Finset.disjoint_left.mp l hi ((inBlock _ _ _).mpr s)
+    simp [norm,s,no,high]
+  · have absent : i∉block color j := by simpa only [inBlock] using s
+    have eq : block color (color i) ⊆ x∪block color j ↔ block color (color i) ⊆ x := by
+      constructor
+      · intro h a ha;rcases Finset.mem_union.mp (h ha) with hx|hj
+        · exact hx
+        · exact (Finset.disjoint_left.mp (blocksApart color s) ha hj).elim
+      · intro h;exact h.trans Finset.subset_union_left
+    simp only [norm,Finset.mem_filter,Finset.mem_union,absent,or_false,eq]
+noncomputable def zMass (color : Fin n → Fin c) (w : Word n → Nat) (z : Word n) := (Finset.univ.filter (fun x => norm color x=z)).sum w
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+def val (f : Word n → Bool) (x : Word n) : Int := (f x).toNat
+def delta (color : Fin n → Fin c) (f : Word n → Bool) (j : Fin c) := val f (block color j)-val f ∅
+def regular (color : Fin n → Fin c) (f : Word n → Bool) := ∀ j x, Disjoint x (block color j) →
+    val f (x∪block color j)-val f x=delta color f j
+theorem constantReg (color : Fin n → Fin c) (b : Bool) : regular color (fun _ => b) := by simp [regular,val,delta]
+def pin (a : Fin n) (x : Word n) := decide (a∈x)
+theorem twoReg (color : Fin n → Fin c) (a b : Fin n) (eqc : color a=color b) (p : Bool → Bool → Bool) :
+    regular color (fun x => p (pin a x) (pin b x)) := by
+  intro j x lo;by_cases u : color a=j
+  · have v := eqc.symm.trans u
+    have ha := (inBlock color a j).mpr u;have hb := (inBlock color b j).mpr v
+    have na : a∉x := fun z => Finset.disjoint_left.mp lo z ha
+    have nb : b∉x := fun z => Finset.disjoint_left.mp lo z hb
+    simp [delta,val,pin,ha,hb,na,nb]
+  · have v : color b≠j := fun z => u (eqc.trans z)
+    have ha : a∉block color j := by simpa only [inBlock] using u
+    have hb : b∉block color j := by simpa only [inBlock] using v
+    simp [delta,val,pin,ha,hb]
+theorem edgeColors {color : Fin n → Fin c} (E : Finset (Fin n × Fin n))
+    (part : ∀Z : Word n,(∀e∈E,e.1∈Z ↔ e.2∈Z) ↔ ∀i j,color i=color j → (i∈Z ↔ j∈Z))
+    {e : Fin n × Fin n} (he : e∈E) : color e.1=color e.2 := by
+  let B := block color (color e.2)
+  have h := (part B).mpr (by intro i j eq; simp [B,inBlock,eq])
+  exact (inBlock _ _ _).mp ((h e he).mpr ((inBlock _ _ _).mpr rfl))
+theorem differenceNorm {color : Fin n → Fin c} (onto : Function.Surjective color)
+    {f g : Word n → Bool} (rf : regular color f) (rg : regular color g)
+    (same : delta color f=delta color g) (x : Word n) :
+    val f x-val g x=val f (norm color x)-val g (norm color x) := by
+  induction x using Finset.strongInductionOn
+  rename_i x ih
+  by_cases found : ∃ j,block color j⊆x
+  · obtain ⟨j,sub⟩ := found
+    let B := block color j
+    let y := x\B
+    have low : Disjoint y B := loErase _ _
+    have up : y∪B=x := restore sub
+    have lt : y ⊂ x := by
+      apply Finset.ssubset_iff_subset_ne.mpr;refine ⟨Finset.sdiff_subset,?_⟩
+      intro eq; have h : Disjoint x B := eq ▸ low
+      exact notBoth (blockNe onto j) h sub
+    have h := ih y lt
+    have normEq := normPair color j low; rw [show y∪block color j=x from up] at normEq
+    have hf := rf j y low; have hg := rg j y low
+    rw [show y∪block color j=x from up] at hf hg
+    rw [show delta color f j=delta color g j from congrFun same j] at hf
+    rw [normEq];omega
+  · have unchanged : norm color x=x := by ext a;simp [norm,show ∀j,¬block color j⊆x from not_exists.mp found]
+    rw [unchanged]
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+noncomputable def distance (w : Word n → Nat) (f g : Word n → Bool) :=
+  (Finset.univ.filter (fun x => f x≠g x)).sum w
+theorem distanceNorm {color : Fin n → Fin c} (onto : Function.Surjective color)
+    {f g : Word n → Bool} (rf : regular color f) (rg : regular color g)
+    (same : delta color f=delta color g) (w : Word n → ℕ) : distance (zMass color w) f g=distance w f g := by
+  classical
+  have nz (a b : Bool) : (a.toNat : Int)-b.toNat ≠ 0 ↔ a≠b := by cases a <;> cases b <;> decide
+  have agree (x : Word n) : f (norm color x)≠g (norm color x) ↔ f x≠g x := by
+    rw [←nz,←nz]; exact (not_congr (congrArg (·=0) (differenceNorm onto rf rg same x)).to_iff).symm
+  unfold distance zMass
+  rw [Finset.sum_fiberwise_eq_sum_filter]
+  apply Finset.sum_congr _ (fun _ _ => rfl)
+  ext x;simp [agree]
+theorem distanceFlip {color : Fin n → Fin c} (onto : Function.Surjective color)
+    {f g : Word n → Bool} (rf : regular color f) (rg : regular color g)
+    (j : Fin c) (diff : delta color f j≠delta color g j) (w : Word n → ℕ) :
+    overlap (block color j) w ≤ distance w f g := by
+  classical
+  let B := block color j
+  let a (x : Word n) := if Disjoint x B then min (w x) (w (x∪B)) else 0
+  let b (x : Word n) := if f x≠g x then w x else 0
+  have c : Finset.univ.sum a ≤ Finset.univ.sum b := by
+    apply pairCompare Finset.univ B (blockNe onto _) (by simp)
+    · intro x _ l
+      have hit : f x≠g x ∨ f (x∪B)≠g (x∪B) := by
+        by_contra! h
+        have v := rf j x l; have z := rg j x l
+        change val f (x∪B)-val f x=_ at v
+        change val g (x∪B)-val g x=_ at z
+        unfold val at v z; rw [h.1,h.2] at v; exact diff (v.symm.trans z)
+      have nl : ¬Disjoint (x∪B) B := fun k => notBoth (blockNe onto j) k (high _ _)
+      simp only [a,l,nl,ite_true,ite_false,Nat.add_zero,b]
+      rcases hit with hit|hit <;> simp [hit]
+    · intro x _ l _;simp [a,l]
+  simpa only [a,b,←Finset.sum_filter,overlap,lowSet,distance,B] using c
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+open GraphInversionSeeds GraphSampleDistance
+theorem asInj : Function.Injective (@asWord n) := by
+  intro f g eq;funext s
+  let x := Finset.univ.filter (fun i => s i=true)
+  have read : (fun i => decide (i∈x))=s := by funext i;cases h : s i <;> simp [x,h]
+  have h := congrFun eq x
+  unfold asWord at h
+  convert h using 1 <;> rw [←read]
+theorem fromPins {color : Fin n → Fin c} (a b : Fin n) (eq : color a=color b) (p : Bool → Bool → Bool) :
+    regular color (asWord (fun x => p (x a) (x b))) := by
+  have e : asWord (fun x => p (x a) (x b)) = (fun x => p (pin a x) (pin b x)) := by
+    funext x;unfold asWord pin;congr 1
+  rw [e];exact twoReg color a b eq p
+theorem targetReg {color : Fin n → Fin c} (E : Finset (Edge n)) (part : GraphPriceCalibration.classes E color)
+    (f : F n) (hf : f∈target E) : regular color (asWord f) := by
+  simp only [target,Finset.mem_union,Finset.mem_image,Finset.mem_univ,true_and] at hf
+  rcases hf with ((⟨i,rfl⟩|⟨e,he,rfl⟩)|⟨e,he,rfl⟩)|⟨e,he,rfl⟩
+  · exact fromPins i i rfl (fun a _ => !a)
+  · exact fromPins e.1 e.2 (edgeColors E part he) (fun a b => !a && !b)
+  · exact fromPins e.1 e.2 (edgeColors E part he) (fun a b => a && !b)
+  · exact fromPins e.1 e.2 (edgeColors E part he) (fun a b => !a && b)
+theorem rawReg {color : Fin n → Fin c} (E : Finset (Edge n)) (part : GraphPriceCalibration.classes E color)
+    (f : F n) (hf : f∈raw E) : regular color (asWord f) := by
+  simp only [raw,Finset.mem_union,Finset.mem_insert,Finset.mem_singleton,Finset.mem_image,Finset.mem_univ,true_and] at hf
+  rcases hf with (((rfl|rfl)|⟨i,rfl⟩)|⟨e,he,rfl⟩)|⟨e,he,rfl⟩
+  · exact constantReg color false
+  · exact constantReg color true
+  · exact fromPins i i rfl (fun a _ => a)
+  · exact fromPins e.1 e.2 (edgeColors E part he) (fun a b => a==b)
+  · exact fromPins e.1 e.2 (edgeColors E part he) xor
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+open GraphInversionSeeds GraphSampleDistance
+def valid (E : Finset (Edge n)) (color : Fin n → Fin c) (D : Nat) (w : Word n → Nat) :=
+  ∀ lost : Word n → Nat, (∑x,lost x)<D → keeps (Finset.univ.filter (fun x => lost x<w x)) E color
+noncomputable def fullGap (w : Word n → Nat) (f g : Word n → Bool) :=
+  (Finset.univ.filter (fun x => f x≠g x)).sum w
+theorem fullCriterion (E : Finset (Edge n)) (color : Fin n → Fin c)
+    (sorted : ∀e∈E,e.1<e.2) (onto : Function.Surjective color) (part : GraphPriceCalibration.classes E color)
+    (w : Word n → Nat) (D : Nat) :
+    valid E color D w ↔ (∀ j,D≤overlap (block color j) w) ∧
+    (∀ f∈target E,∀g∈target E,f≠g → D≤fullGap w (asWord f) (asWord g)) ∧
+    ∀ f∈target E,∀g∈raw E,D≤fullGap w (asWord f) (asWord g) := by
+  classical
+  cases D with
+  | zero => simp [valid]
+  | succ d =>
+    let A := Finset.univ.filter (fun x => 0<w x)
+    have mem (x) : x∈A ↔ 0<w x := by simp [A]
+    let gap (f g : F n) := (A.filter (fun x => asWord f x≠asWord g x)).sum w
+    have h := GraphSampleDistance.criterion n c E color onto sorted part A w d (fun x hx => (mem x).mp hx)
+    change (∀ lost : Word n → Nat, A.sum lost≤d → keeps (A.filter (fun x => lost x<w x)) E color) ↔
+      (∀ j,d<(A.filter (fun x => Disjoint x (block color j) ∧ x∪block color j∈A)).sum
+        (fun x => min (w x) (w (x∪block color j)))) ∧
+      (∀f∈target E,∀g∈target E,f≠g → d<gap f g) ∧ ∀f∈target E,∀g∈raw E,d<gap f g at h
+    have geq (f g) : gap f g=fullGap w (asWord f) (asWord g) := by
+      simp only [gap,fullGap,A,Finset.sum_filter]
+      apply Finset.sum_congr rfl;intro x _
+      by_cases hx : 0<w x
+      · simp [hx]
+      · have z : w x=0 := by omega
+        simp [z]
+    have oeq (j) : (A.filter (fun x => Disjoint x (block color j) ∧ x∪block color j∈A)).sum
+        (fun x => min (w x) (w (x∪block color j))) = overlap (block color j) w := by
+      simp only [mem,A,overlap,lowSet,Finset.sum_filter]
+      apply Finset.sum_congr rfl;intro x _
+      by_cases hx : 0<w x
+      · by_cases hy : 0<w (x∪block color j)
+        · simp [hx,hy]
+        · have z : w (x∪block color j)=0 := by omega
+          simp [hx,z]
+      · have z : w x=0 := by omega
+        simp [z]
+    simp only [oeq,geq] at h
+    apply Iff.trans _ h
+    constructor
+    · intro good lost cost
+      let cut (x : Word n) := if x∈A then lost x else 0
+      have bill : (∑x,cut x)=A.sum lost := by
+        simp only [cut,←Finset.sum_filter]
+        congr 1;ext x;simp
+      have same : Finset.univ.filter (fun x => cut x<w x) = A.filter (fun x => lost x<w x) := by
+        ext x;by_cases hx : x∈A
+        · simp [cut,hx]
+        · have z : w x=0 := by have := (mem x).not.mp hx;omega
+          simp [cut,hx,z]
+      rw [←same];exact good cut (by omega)
+    · intro good lost cost
+      have bill : A.sum lost≤∑x,lost x := Finset.sum_le_sum_of_subset (Finset.subset_univ _)
+      have same : A.filter (fun x => lost x<w x)=Finset.univ.filter (fun x => lost x<w x) := by
+        ext x;simp only [Finset.mem_filter,Finset.mem_univ,true_and,mem];omega
+      rw [←same];exact good lost (by omega)
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+open scoped Classical
+open GraphInversionSeeds GraphSampleDistance
+noncomputable def inputs (E : Finset (Edge n)) := (raw E).image asWord
+def compare (E : Finset (Edge n)) (color : Fin n → Fin c) (f g : Word n → Bool) :=
+  f∈req E ∧ (g∈inputs E ∨ (g∈req E ∧ f≠g)) ∧ delta color f=delta color g
+theorem exactCriterion (E : Finset (Edge n)) (color : Fin n → Fin c)
+    (sorted : ∀e∈E,e.1<e.2) (onto : Function.Surjective color) (part : GraphPriceCalibration.classes E color)
+    (w : Word n → Nat) (D : Nat) : valid E color D w ↔
+    (∀j,D≤overlap (block color j) w) ∧ ∀f g,compare E color f g → D≤distance (zMass color w) f g := by
+  classical
+  rw [fullCriterion E color sorted onto part]
+  constructor
+  · rintro ⟨axes,tt,tr⟩;refine ⟨axes,?_⟩
+    rintro _ g ⟨ft,hg,same⟩
+    obtain ⟨f,hf,rfl⟩ := Finset.mem_image.mp ft
+    rcases hg with hr|⟨ht,ne⟩
+    · obtain ⟨g,hg,rfl⟩ := Finset.mem_image.mp hr
+      rw [distanceNorm onto (targetReg E part f hf) (rawReg E part g hg) same];exact tr f hf g hg
+    · obtain ⟨g,hg,rfl⟩ := Finset.mem_image.mp ht
+      rw [distanceNorm onto (targetReg E part f hf) (targetReg E part g hg) same]
+      exact tt f hf g hg (fun eq => ne (congrArg asWord eq))
+  · rintro ⟨axes,all⟩
+    have bound (f g : Word n → Bool) (ft : f∈req E) (gg : g∈inputs E ∨ (g∈req E ∧ f≠g))
+        (rf : regular color f) (rg : regular color g) : D≤distance w f g := by
+      by_cases same : delta color f=delta color g
+      · rw [←distanceNorm onto rf rg same]; exact all f g ⟨ft,gg,same⟩
+      · obtain ⟨j,ne⟩ : ∃j,delta color f j≠delta color g j := by
+          by_contra! h;exact same (funext h)
+        exact (axes j).trans (distanceFlip onto rf rg j ne w)
+    refine ⟨axes,?_,?_⟩
+    · intro f hf g hg ne;apply bound _ _ (Finset.mem_image_of_mem _ hf)
+        (Or.inr ⟨Finset.mem_image_of_mem _ hg,fun eq => ne (asInj eq)⟩)
+        (targetReg E part f hf) (targetReg E part g hg)
+    · intro f hf g hg;apply bound _ _ (Finset.mem_image_of_mem _ hf)
+        (Or.inl (Finset.mem_image_of_mem _ hg)) (targetReg E part f hf) (rawReg E part g hg)
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+
+namespace PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+noncomputable def chooseF {α : Type*} (P : α → Prop) (A : Finset α) := @Finset.filter α P (fun _ => Classical.propDecidable _) A
+theorem normFilter {α : Type*} (P : α → Prop) (d : DecidablePred P) (A : Finset α) : @Finset.filter α P d A=chooseF P A := by
+  ext j; simp only [chooseF,Finset.mem_filter]
+def allRows (n : ℕ) : Finset (Word n) := Finset.univ
+theorem anyUniverse (n : ℕ) (h : Fintype (Word n)) : @Finset.univ (Word n) h=allRows n := by
+  ext x;simp [allRows]
+def merged (x y : Word n) := x∪y
+theorem anyUnion (d : DecidableEq (Fin n)) (x y : Word n) :
+    (letI : DecidableEq (Fin n) := d; x∪y)=merged x y := by
+  ext i;simp only [merged,Finset.mem_union]
+end PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+namespace PEqualNP.Outside.L_meta_59367_aux
+open PEqualNP PEqualNP.Outside.L_meta_59367_aux.CanonicalDistance
+theorem canonicalCriterion : ∀ (n c : Nat) (E : Finset (Fin n × Fin n)) (color : Fin n → Fin c),
+  (∀ e ∈ E, e.1 < e.2) → Function.Surjective color →
+  (∀ Z : Finset (Fin n), (∀ e ∈ E, e.1 ∈ Z ↔ e.2 ∈ Z) ↔
+    ∀ i j, color i = color j → (i ∈ Z ↔ j ∈ Z)) →
+  letI : ∀ Q : Prop, Decidable Q := Classical.propDecidable
+  let W := Finset (Fin n)
+  let bit := fun (i : Fin n) (x : W) => decide (i ∈ x)
+  let neg := fun (i : Fin n) (x : W) => !(bit i x)
+  let same := fun (e : Fin n × Fin n) (x : W) => bit e.1 x == bit e.2 x
+  let raw : Finset (W → Bool) := {fun _ => false,fun _ => true} ∪ Finset.univ.image bit ∪
+    E.image same ∪ E.image (fun e x => !(same e x))
+  let need := Finset.univ.image neg ∪ E.image (fun e x => neg e.1 x && neg e.2 x) ∪
+    E.image (fun e x => bit e.1 x && neg e.2 x) ∪ E.image (fun e x => neg e.1 x && bit e.2 x)
+  let keeps := fun A : Finset W => ∀ (S : W) (p : Nat),
+    let L := (raw ∪ S.image neg).toList
+    (∃ C : PEqualNP.CircuitLowerBounds.Circuit,
+      PEqualNP.MetaComplexity.Monotone2 C ∧ PEqualNP.MetaComplexity.NestedCover.ReadsBack L.length C ∧
+      C.output < L.length+C.size ∧ C.size ≤ p ∧ ∀ f ∈ need, ∃ j < L.length+C.size,
+        ∀ x ∈ A, (C.wires (L.map (fun g => g x))).getD j false = f x) ↔
+    (∀ j, ∃ i ∈ S, color i = j) ∧ n+3*E.card-S.card ≤ p
+  let valid := fun (D : Nat) (w : W → Nat) =>
+    ∀ lost : W → Nat, (∑ x, lost x) < D →
+      keeps (Finset.univ.filter (fun x => lost x < w x))
+  let comp := fun j : Fin c => Finset.univ.filter (fun i : Fin n => color i = j)
+  let norm := fun x : W => x.filter (fun i => ¬ comp (color i) ⊆ x)
+  let delta := fun (f : W → Bool) (j : Fin c) =>
+    ((f (comp j)).toNat : Int) - ((f ∅).toNat : Int)
+  let canonMass := fun (w : W → Nat) (z : W) =>
+    (Finset.univ.filter (fun x : W => norm x = z)).sum w
+  let comparable := fun (f g : W → Bool) =>
+    f ∈ need ∧ (g ∈ raw ∨ (g ∈ need ∧ f ≠ g)) ∧ delta f = delta g
+  let dist := fun (M : W → Nat) (f g : W → Bool) =>
+    (Finset.univ.filter (fun z : W => f z ≠ g z)).sum M
+  let low := fun j : Fin c => Finset.univ.filter (fun x : W => Disjoint x (comp j))
+  let overlap := fun (w : W → Nat) (j : Fin c) =>
+    (low j).sum (fun x => min (w x) (w (x ∪ comp j)))
+  ∀ (w : W → Nat) (D : Nat), valid D w ↔
+    (∀ j, D ≤ overlap w j) ∧ ∀ f g, comparable f g → D ≤ dist (canonMass w) f g := by
+  classical
+  intro n c E color edges onto part
+  intro W' bit' neg' same' raw' need' keeps' valid' comp' norm' delta' mass' comparable' dist' low' overlap'
+  have bitEq (i : Fin n) (x : W') : bit' i x=GraphSeedSamples.bit i x := by
+    dsimp only [bit',GraphSeedSamples.bit]; congr 1
+  have negEq (i : Fin n) : neg' i=GraphSeedSamples.inv i := by
+    funext x; by_cases h : i∈x <;> simp [neg',bit',GraphSeedSamples.inv,h]
+  have sameEq (e : Fin n × Fin n) : same' e=GraphSeedSamples.same e := by
+    funext x; by_cases h : e.1∈x <;> by_cases k : e.2∈x <;> simp [same',bit',GraphSeedSamples.same,h,k]
+  have valEq (i : Fin n) (x : W') (dec : Decidable (i∈x)) : @decide _ dec=bit' i x := by
+    dsimp only [bit']; congr 1
+  have valN (i : Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.neg i)=(fun x => !bit' i x) := by
+    funext x
+    dsimp only [GraphSampleDistance.asWord,GraphInversionSeeds.neg]
+    simp only [valEq]
+  have valZ (e : Fin n × Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.zz e)=(fun x => !bit' e.1 x && !bit' e.2 x) := by
+    funext x
+    dsimp only [GraphSampleDistance.asWord,GraphInversionSeeds.zz]
+    simp only [valEq]
+  have valO (e : Fin n × Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.oz e)=(fun x => bit' e.1 x && !bit' e.2 x) := by
+    funext x
+    dsimp only [GraphSampleDistance.asWord,GraphInversionSeeds.oz]
+    simp only [valEq]
+  have valT (e : Fin n × Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.zo e)=(fun x => !bit' e.1 x && bit' e.2 x) := by
+    funext x
+    dsimp only [GraphSampleDistance.asWord,GraphInversionSeeds.zo]
+    simp only [valEq]
+  have reqEq : GraphSampleDistance.req E=need' := by
+    ext f
+    simp only [GraphSampleDistance.req,GraphInversionSeeds.target,Finset.image_union,
+      Finset.image_image,Function.comp_def,Finset.mem_union,Finset.mem_image,
+      Finset.mem_univ,true_and,need',neg',valN,valZ,valO,valT]
+  have keepEq (A : Finset W') : keeps' A ↔ GraphSampleDistance.keeps A E color := by
+    unfold keeps' GraphSampleDistance.keeps
+    apply forall_congr'; intro S
+    apply forall_congr'; intro p
+    dsimp only
+    generalize hl : Finset.toList _ = actual
+    have eq : actual=GraphSampleDistance.wire E S := by
+      rw [←hl]
+      congr 1
+      ext f
+      simp only [raw',GraphSeedSamples.bank,Finset.mem_union,Finset.mem_insert,Finset.mem_singleton,
+        Finset.mem_image,Finset.mem_univ,true_and,funext (fun i => funext (bitEq i)),funext negEq,
+        funext sameEq,GraphSeedSamples.cross]
+      rfl
+    rw [eq]
+    simp only [GraphSampleDistance.fitsAt,reqEq,GraphSeedSamples.cover]
+    rfl
+  have valP (i : Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.pos i)=bit' i := by
+    funext x; exact valEq i x _
+  have valE (e : Fin n × Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.eqBit e)=same' e := by
+    funext x; by_cases h : e.1∈x <;> by_cases k : e.2∈x <;> simp [GraphSampleDistance.asWord,GraphInversionSeeds.eqBit,same',bit',h,k]
+  have valX (e : Fin n × Fin n) : GraphSampleDistance.asWord (GraphInversionSeeds.xorBit e)=(fun x => !(same' e x)) := by
+    funext x; by_cases h : e.1∈x <;> by_cases k : e.2∈x <;> simp [GraphSampleDistance.asWord,GraphInversionSeeds.xorBit,same',bit',h,k]
+  have rawEq : inputs E=raw' := by
+    ext f
+    simp only [inputs,GraphInversionSeeds.raw,Finset.image_union,Finset.image_image,Function.comp_def,
+      Finset.mem_union,Finset.mem_image,Finset.mem_univ,true_and,raw',Finset.image_insert,Finset.image_singleton,
+      Finset.mem_insert,Finset.mem_singleton,valP,valE,valX]
+    rfl
+  have compEq (j) : comp' j=block color j := by ext i;simp only [comp',block,Finset.mem_filter]
+  have normEq (x) : norm' x=norm color x := by ext i;simp only [norm',CanonicalDistance.norm,compEq,Finset.mem_filter]
+  have massEq (w) : mass' w=zMass color w := by funext z;simp only [mass',zMass,normEq,normFilter,W',Word,Row,anyUniverse]
+  have deltaEq (f) : delta' f=delta color f := by funext j;simp only [delta',delta,val,compEq]
+  have cmpEq (f g) : comparable' f g ↔ compare E color f g := by
+    simp only [comparable',CanonicalDistance.compare,reqEq,rawEq,deltaEq]
+  have lowEq (j) : low' j=lowSet (block color j) := by
+    ext x;simp only [low',lowSet,compEq,Finset.mem_filter]
+  have overlapEq (w) (j) : overlap' w j=overlap (block color j) w := by
+    simp only [overlap',overlap,lowEq,compEq,W',Word,Row,anyUnion]
+  have distEq (w f g) : dist' w f g=distance w f g := by simp only [dist',distance,normFilter,W',Word,Row,anyUniverse]
+  have validEq (D w) : valid' D w ↔ valid E color D w := by
+    simp only [valid',valid,keepEq,normFilter,W',Word,Row,anyUniverse]
+  intro w D
+  simpa only [validEq,overlapEq,cmpEq,distEq,massEq] using exactCriterion E color edges onto part w D
+end PEqualNP.Outside.L_meta_59367_aux
 
 
-
-namespace PEqualNP.Outside.L_meta_59367_Aux
-
-namespace SmallResidue
+namespace PEqualNP.Outside.L_meta_59367_aux.SmallResidue
 open Finset
 
 def flip {k : ℕ} (i : Fin k) (x : Fin (2^k)) : Fin (2^k) :=
@@ -23,18 +586,18 @@ def edgeGap {k : ℕ} (w : Fin (2^k) → ℕ) (i : Fin k) :=
 def gap {k : ℕ} (w : Fin (2^k) → ℕ) := ∑ i, edgeGap w i
 
 def profile (k m : ℕ) : ℕ :=
-  if k = 2 then #[0,2,2,2][m%4]!
-  else #[0,3,4,5,4,5,4,3][m%8]!
+  if k = 2 then #[0,2,2,2][m % 4]!
+  else #[0,3,4,5,4,5,4,3][m % 8]!
 
 private theorem sub2 : ∀ a b : Fin 4, profile 2 (a.val+b.val) ≤ profile 2 a.val + profile 2 b.val := by decide +kernel
 private theorem sub3 : ∀ a b : Fin 8, profile 3 (a.val+b.val) ≤ profile 3 a.val + profile 3 b.val := by decide +kernel
 theorem profile_sub {k : ℕ} (hk : k=2 ∨ k=3) (a b : ℕ) :
     profile k (a+b) ≤ profile k a + profile k b := by
   rcases hk with rfl | rfl
-  · have h := sub2 ⟨a%4,by omega⟩ ⟨b%4,by omega⟩
+  · have h := sub2 ⟨a % 4,by omega⟩ ⟨b % 4,by omega⟩
     simp only [profile,if_pos rfl,Nat.mod_mod] at h ⊢
     rwa [Nat.add_mod a b 4]
-  · have h := sub3 ⟨a%8,by omega⟩ ⟨b%8,by omega⟩
+  · have h := sub3 ⟨a % 8,by omega⟩ ⟨b % 8,by omega⟩
     simp only [profile,if_neg (by decide : (3:ℕ) ≠ 2),Nat.mod_mod] at h ⊢
     rwa [Nat.add_mod a b 8]
 
@@ -100,9 +663,9 @@ theorem family {α : Type*} {k : ℕ} (hk : k=2 ∨ k=3) (I : Finset α) (w : α
     rw [Finset.sum_insert ha,Finset.sum_insert ha]
     exact (profile_sub hk _ _).trans (Nat.add_le_add (weighted hk _) ih)
 
-end SmallResidue
+end PEqualNP.Outside.L_meta_59367_aux.SmallResidue
 
-namespace QuotaPrices
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 open Finset
 variable {J E Z : Type*} [DecidableEq J] [DecidableEq E]
 
@@ -259,9 +822,9 @@ theorem nested {col : E → J} {C : Finset J → ℕ} (S : ℕ → Finset E) (ch
       subst i
       rwa [inter_eq_left.mpr bx.1]
 
-end QuotaPrices
+end PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 
-namespace QuotaPrices
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 open Finset
 variable {J E Z : Type*} [DecidableEq J] [Fintype J] [DecidableEq E] [DecidableEq Z]
 
@@ -390,9 +953,9 @@ theorem allocate (I : Finset Z) (axes : Z → Finset J) (budget : Z → ℕ) (co
     exact ⟨fun _ => ∅,by simp,by simp [chosen]⟩
 termination_by A.card
 
-end QuotaPrices
+end PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 
-namespace QuotaPrices
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 open Finset
 variable {J Z : Type*} [Fintype J] [DecidableEq J] [DecidableEq Z]
 
@@ -520,9 +1083,9 @@ theorem attain_bill (I : Finset Z) (axes : Z → Finset J) (b : Z → ℕ) (d p 
     rw [← sum_add_distrib]; exact sum_congr rfl fun j _ => Nat.sub_add_cancel (bound j)
   omega
 
-end QuotaPrices
+end PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 
-namespace QuotaPrices
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 open Finset
 variable {J Z W F : Type*} [Fintype J] [DecidableEq J] [DecidableEq Z]
 
@@ -593,9 +1156,9 @@ theorem physical_valid {I : Finset Z} {axes : Z → Finset J} {budget : Z → �
     change awards I pick j = D-base j at eq
     omega
 
-end QuotaPrices
+end PEqualNP.Outside.L_meta_59367_aux.QuotaPrices
 
-namespace QuotaCube
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 open Finset
 abbrev V (α : Type*) := α → Bool
 def toggle {α : Type*} [DecidableEq α] (i : α) (x : V α) : V α := Function.update x i (!(x i))
@@ -687,9 +1250,9 @@ theorem slice_bound {α β : Type*} [Fintype α] [DecidableEq α] [Fintype β] [
   unfold SmallResidue.gap at key
   rw [Finset.sum_comm] at key
   simpa only [side] using key
-end QuotaCube
+end PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 
-namespace QuotaCube
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 open Finset
 
 def residue (m k : ℕ) := min (m % 2^k) (2^k - m % 2^k)
@@ -701,14 +1264,14 @@ theorem residue_mod (m k h : ℕ) (hk : h ≤ k) :
   have hr := Nat.mod_lt m pos
   have div : 2^h ∣ s := pow_dvd_pow 2 hk
   have mod := Nat.mod_mod_of_dvd m div
-  change m % 2^h = min (m%s) (s-m%s) % 2^h ∨ (m+min (m%s) (s-m%s))%2^h=0
-  by_cases le : m%s ≤ s-m%s
+  change m % 2^h = min (m % s) (s-m % s) % 2^h ∨ (m+min (m % s) (s-m % s)) % 2^h=0
+  by_cases le : m % s ≤ s-m % s
   · left; rw [min_eq_left le,mod]
   · right
-    rw [min_eq_right (by omega : s-m%s ≤ m%s)]
-    have eq : m%s + (s-m%s) = s := by omega
+    rw [min_eq_right (by omega : s-m % s ≤ m % s)]
+    have eq : m % s + (s-m % s) = s := by omega
     calc
-      _ = ((m%s)+(s-m%s)) % 2^h := by rw [Nat.add_mod m, Nat.add_mod (m%s), mod]
+      _ = ((m % s)+(s-m % s)) % 2^h := by rw [Nat.add_mod m, Nat.add_mod (m % s), mod]
       _ = 0 := by rw [eq]; exact Nat.mod_eq_zero_of_dvd div
 
 theorem any_slice {α : Type*} [Fintype α] [DecidableEq α] {k : ℕ} (hk : k=2 ∨ k=3)
@@ -732,9 +1295,9 @@ theorem bonus_limit {α : Type*} [DecidableEq α] [Fintype α] (w : V α → ℕ
   have sm : r ≤ 3 := small
   have rm : r ≤ m := (min_le_left ..).trans (Nat.mod_le ..)
   have cardpos (j : α) : 1 ≤ Fintype.card α := Fintype.card_pos_iff.mpr ⟨j⟩
-  have parity (j : α) : m%2 = r%2 := by
+  have parity (j : α) : m % 2 = r % 2 := by
     have h := residue_mod m _ 1 (cardpos j)
-    change m%2=r%2 ∨ (m+r)%2=0 at h
+    change m % 2=r % 2 ∨ (m+r) % 2=0 at h
     omega
   have maxov (j : α) := gap_overlap w j
   change ∀ j, axisGap w j + 2 * overlap w j = m at maxov
@@ -760,7 +1323,7 @@ theorem bonus_limit {α : Type*} [DecidableEq α] [Fintype α] (w : V α → ℕ
     let f : Fin r ↪ α := g.trans (Function.Embedding.subtype (· ∈ winners))
     have sz : r ≤ Fintype.card α := by simpa using Fintype.card_le_of_embedding f
     have mod := residue_mod m _ r sz
-    change m%2^r = r%2^r ∨ (m+r)%2^r=0 at mod
+    change m % 2^r = r % 2^r ∨ (m+r) % 2^r=0 at mod
     have up (i : Fin r) : axisGap w (f i) ≤ r-2 := by
       have := good (f i) (g i).property
       have := maxov (f i)
@@ -770,14 +1333,14 @@ theorem bonus_limit {α : Type*} [DecidableEq α] [Fintype α] (w : V α → ℕ
     change SmallResidue.profile r m ≤ r * (r-2) at bound
     rcases hr with h|h
     · rw [h] at mod bound
-      have v : m%4=2 := by norm_num at mod; omega
+      have v : m % 4=2 := by norm_num at mod; omega
       simp [SmallResidue.profile,v] at bound
     · rw [h] at mod bound
-      have v : m%8=3 ∨ m%8=5 := by norm_num at mod; omega
+      have v : m % 8=3 ∨ m % 8=5 := by norm_num at mod; omega
       rcases v with h|h <;> simp [SmallResidue.profile,h] at bound
-end QuotaCube
+end PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 
-namespace QuotaCube
+namespace PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 open Finset
 variable {α : Type*} [Fintype α] [DecidableEq α]
 
@@ -819,14 +1382,14 @@ theorem realize (m : ℕ) (P : Finset α) (hp : P.card ≤ residue m (Fintype.ca
   have xyz := Nat.div_add_mod m s
   let Q := m/s
   have size : Fintype.card (V α) = s := by simp [V,s]
-  let w := fun x => if m%s ≤ s-m%s then Q + ind S x else Q + (1 - ind S x)
+  let w := fun x => if m % s ≤ s-m % s then Q + ind S x else Q + (1 - ind S x)
   have massw : total w = m := by
-    by_cases low : m%s ≤ s-m%s
-    · have sr : r=m%s := min_eq_left low
+    by_cases low : m % s ≤ s-m % s
+    · have sr : r=m % s := min_eq_left low
       unfold total at sm ⊢
       simp only [w,low,ite_true,sum_add_distrib,sum_const,card_univ,nsmul_eq_mul,size,sm,sr]
       exact xyz
-    · have sr : r=s-m%s := min_eq_right (by omega : s-m%s ≤ m%s)
+    · have sr : r=s-m % s := min_eq_right (by omega : s-m % s ≤ m % s)
       have sc : (∑ x : V α, (1-ind S x)) + total (ind S) = s := by
         unfold total
         rw [← sum_add_distrib]
@@ -843,7 +1406,7 @@ theorem realize (m : ℕ) (P : Finset α) (hp : P.card ≤ residue m (Fintype.ca
   have eq : axisGap w j = axisGap (ind S) j := by
       apply sum_congr rfl
       intro x hx
-      by_cases h : x ∈ S <;> by_cases g : toggle j x ∈ S <;> by_cases l : m%s ≤ s-m%s <;>
+      by_cases h : x ∈ S <;> by_cases g : toggle j x ∈ S <;> by_cases l : m % s ≤ s-m % s <;>
         simp [w,ind,h,g,l,Nat.dist]
   have a := gap_overlap w j
   have b := gap_overlap (ind S) j
@@ -857,10 +1420,10 @@ theorem realize (m : ℕ) (P : Finset α) (hp : P.card ≤ residue m (Fintype.ca
   · simp only [hj,ite_false,Nat.add_zero]
     omega
 
-end QuotaCube
+end PEqualNP.Outside.L_meta_59367_aux.QuotaCube
 
-namespace SampleFiber
-open Finset QuotaCube PEqualNP.Outside.L_meta_56939_aux
+namespace PEqualNP.Outside.L_meta_59367_aux.SampleFiber
+open Finset QuotaCube PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
 open scoped Classical
 variable {n c : ℕ} (col : Fin n → Fin c)
 abbrev Row := Finset (Fin n)
@@ -951,10 +1514,10 @@ theorem fiber_sum (onto : Function.Surjective col) {z : Row} (hz : nm col z=z) (
       exact Finset.sum_subtype _ (fun x => by simp) f
     _ = _ := (Fintype.sum_equiv (equiv col onto z hz) _ _ (fun _ => rfl)).symm
 
-end SampleFiber
+end PEqualNP.Outside.L_meta_59367_aux.SampleFiber
 
-namespace SampleFiber
-open Finset QuotaCube QuotaPrices PEqualNP.Outside.L_meta_56939_aux
+namespace PEqualNP.Outside.L_meta_59367_aux.SampleFiber
+open Finset QuotaCube QuotaPrices PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
 open scoped Classical
 variable {n c : ℕ} (col : Fin n → Fin c)
 noncomputable def occupied (M : Row (n:=n) → ℕ) := univ.filter fun z => 0 < M z
@@ -1038,10 +1601,10 @@ theorem glue (onto : Function.Surjective col) (M : Row → ℕ) (supp : ∀ z, n
       exact hz (by simpa only [← h] using idem col x)
     simp [ms,empty,supp z hz]
 
-end SampleFiber
+end PEqualNP.Outside.L_meta_59367_aux.SampleFiber
 
-namespace SampleFiber
-open Finset QuotaCube QuotaPrices PEqualNP.Outside.L_meta_56939_aux
+namespace PEqualNP.Outside.L_meta_59367_aux.SampleFiber
+open Finset QuotaCube QuotaPrices PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
 open scoped Classical
 variable {n c : ℕ} (col : Fin n → Fin c)
 
@@ -1113,16 +1676,15 @@ theorem represent (onto : Function.Surjective col) (M : Row → ℕ) (supp : ∀
     · have no : j ∉ pick z := fun m => h ((ok z hz).1 m)
       simp [cell,h,no]
 
-end SampleFiber
-
-end PEqualNP.Outside.L_meta_59367_Aux
+end PEqualNP.Outside.L_meta_59367_aux.SampleFiber
 
 
 
-open PEqualNP.Outside.L_meta_59367_Aux
+
+open PEqualNP.Outside.L_meta_59367_aux
 
 
-open PEqualNP.Outside.L_meta_56939_aux
+open PEqualNP.Outside.L_meta_59367_aux.CanonicalSamples
 set_option maxHeartbeats 2000000 in
 theorem PEqualNP.Outside.L_meta_59367 : ∀ (n c : Nat) (E : Finset (Fin n × Fin n)) (color : Fin n → Fin c),
   (∀ e ∈ E, e.1 < e.2) → Function.Surjective color →
@@ -1184,7 +1746,7 @@ theorem PEqualNP.Outside.L_meta_59367 : ∀ (n c : Nat) (E : Finset (Fin n × Fi
   intro n c E col ordered onto part
   intro W bit neg same raw need keeps valid comp norm delta canonMass comparable dist low overlap
   intro axes M supp occ cubeSize remSize r small base cap deficiency
-  have ec : comp=L_meta_56939_aux.comp col := by funext j; ext i; simp [comp,L_meta_56939_aux.comp]
+  have ec : comp=CanonicalSamples.comp col := by funext j; ext i; simp [comp,CanonicalSamples.comp]
   have en : norm=nm col := by funext x; ext i; simp [norm,nm,ec]
   have ea : axes=fr col := by funext z; ext j; simp [axes,fr,ec]
   have em : canonMass=ms col := by
@@ -1222,6 +1784,6 @@ theorem PEqualNP.Outside.L_meta_59367 : ∀ (n c : Nat) (E : Finset (Fin n × Fi
     rw [em,ed]
     apply QuotaPrices.physical_valid rep D (valid D) (∀ f g, comparable f g → D ≤ dist M f g)
     intro w hw
-    have crit := (PEqualNP.Outside.L_meta_53216 n c E col ordered onto part).1 w D
+    have crit := (PEqualNP.Outside.L_meta_59367_aux.canonicalCriterion n c E col ordered onto part) w D
     change valid D w ↔ (∀ j, D ≤ overlap w j) ∧ ∀ f g, comparable f g → D ≤ dist (canonMass w) f g at crit
     rwa [em,hw,eo] at crit
