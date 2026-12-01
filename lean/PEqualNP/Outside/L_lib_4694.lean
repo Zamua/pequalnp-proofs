@@ -1,6 +1,6 @@
 import PEqualNP.Defs
 
-namespace Hull4694
+namespace PEqualNP.Outside.L_lib_4694_aux
 
 def row (n : Nat) (i : Fin 6) : Bool := n.testBit i.val
 
@@ -32,7 +32,7 @@ theorem inHull {R : Finset (Fin 6 → Bool)} (h18 : row 18 ∈ R) (h2 : row 2 �
     rw [calcSum (fun p => if p i then 1 else 0)]
     fin_cases i <;> decide +kernel
 
-end Hull4694
+end PEqualNP.Outside.L_lib_4694_aux
 
 set_option maxHeartbeats 2000000 in
 theorem PEqualNP.Outside.L_lib_4694 :
@@ -47,13 +47,13 @@ let rel : Finset (Fin 6 → Bool) :=
   Finset.univ.filter (fun p => ((∑ i : Fin 6, if p i = true then 2 ^ (i : Nat) else 0 : Nat) ∈ ({1, 2, 7, 11, 18, 24, 27, 30, 33, 36, 39, 45, 52, 56, 61, 62} : Finset Nat) ↔ (1 : Nat) = 1))
 rel = hull 3 rel) := by
   intro equality
-  have equiv := Finset.ext_iff.mp equality (Hull4694.row 17)
+  have equiv := Finset.ext_iff.mp equality (PEqualNP.Outside.L_lib_4694_aux.row 17)
   simp only [Finset.mem_filter,Finset.mem_univ,true_and] at equiv
-  have excluded : ¬ Hull4694.admissible (Hull4694.row 17) := by
-    unfold Hull4694.admissible Hull4694.encode Hull4694.row
+  have excluded : ¬ PEqualNP.Outside.L_lib_4694_aux.admissible (PEqualNP.Outside.L_lib_4694_aux.row 17) := by
+    unfold PEqualNP.Outside.L_lib_4694_aux.admissible PEqualNP.Outside.L_lib_4694_aux.encode PEqualNP.Outside.L_lib_4694_aux.row
     decide +kernel
   apply excluded
-  unfold Hull4694.admissible
+  unfold PEqualNP.Outside.L_lib_4694_aux.admissible
   simp only [eq_self]
   apply equiv.mpr
-  apply Hull4694.inHull <;> apply Finset.mem_filter.mpr <;> refine ⟨Finset.mem_univ _,?_⟩ <;> decide +kernel
+  apply PEqualNP.Outside.L_lib_4694_aux.inHull <;> apply Finset.mem_filter.mpr <;> refine ⟨Finset.mem_univ _,?_⟩ <;> decide +kernel
