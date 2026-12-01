@@ -1,4 +1,1791 @@
-import PEqualNP.Outside.L_meta_11237
+import Mathlib
+import PEqualNP.Defs
+
+namespace PEqualNP.Outside.L_meta_120670_aux
+
+-- Binary gate lower-bound lemmas from PEqualNP.Outside.L_meta_11237.
+namespace Engine
+abbrev Word := Nat
+abbrev RowState := Nat × List Word × List (Word × Word × Word)
+def insertWord (w : Word) (ws : List Word) : List Word :=
+  List.rec [w] (fun a tail next => if w ≤ a then w :: a :: tail else a :: next) ws
+
+abbrev Bound := Nat × List Word × Nat × Word
+
+def maskFlat (mask word : Nat) : Bool :=
+  let v := word &&& mask
+  v == 0 || v == mask
+
+def flatCount (mask : Nat) (words : List Word) : Nat :=
+  List.rec 0 (fun word _ count => if maskFlat mask word then count + 1 else count) words
+
+def AvailableWord (mask : Nat) (bank : List Word) (word : Word) : Prop :=
+  word = 0 ∨ word = mask ∨ word ∈ bank
+
+theorem restrictWord (mask : Nat) (word : Word) : word &&& mask &&& mask = word &&& mask := by
+  simp
+
+def AgreesAt (i j : Nat) (word : Word) : Prop :=
+  word.testBit i = word.testBit j
+
+def properWord (mask word : Word) : Prop := word ≠ 0 ∧ word ≠ mask
+
+def binWord (isOr : Bool) (a b : Word) : Word :=
+  if isOr then a ||| b else a &&& b
+
+variable {mask : Nat} {target : Word}
+
+def wordRep (mask : Nat) (ws : List Word) (w : Word) : Prop :=
+  w ∈ ws ∨ ¬properWord mask w
+
+
+
+def Masked (mask word : Nat) : Prop := word &&& mask = word
+
+theorem insertWordMem {x w : Word} {ws : List Word} :
+    x ∈ insertWord w ws ↔ x = w ∨ x ∈ ws := by
+  induction ws with
+  | nil => simp [insertWord]
+  | cons a tail ih =>
+    change x ∈ (if w ≤ a then w :: a :: tail else a :: insertWord w tail) ↔ _
+    split <;> simp [ih, or_assoc, or_left_comm]
+
+theorem insertWordNodup {w : Word} {ws : List Word} (nd : ws.Nodup) (fresh : w ∉ ws) :
+    (insertWord w ws).Nodup := by
+  induction ws with
+  | nil => simp [insertWord]
+  | cons a tail ih =>
+    change (if w ≤ a then w :: a :: tail else a :: insertWord w tail).Nodup
+    split
+    · exact List.nodup_cons.mpr ⟨fresh, nd⟩
+    have hn := List.nodup_cons.mp nd
+    have hnot : w ≠ a ∧ w ∉ tail := by simpa using fresh
+    exact List.nodup_cons.mpr ⟨by simp [insertWordMem, hnot.1.symm, hn.1], ih hn.2 hnot.2⟩
+
+theorem insertWordSet (w : Word) (ws : List Word) :
+    (insertWord w ws).toFinset = insert w ws.toFinset := by
+  ext x
+  simp [insertWordMem]
+
+theorem eraseWordSet {ws : List Word} (nd : ws.Nodup) (w : Word) :
+    (ws.erase w).toFinset = ws.toFinset.erase w := by
+  ext x
+  simp [nd.mem_erase_iff, and_comm]
+
+def keepWord (save : Bool) (w : Word) (ws : List Word) : List Word :=
+  if save then ws else ws.erase w
+
+theorem keepNodup {ws : List Word} (nd : ws.Nodup) (save : Bool) (w : Word) :
+    (keepWord save w ws).Nodup := by
+  cases save
+  · exact nd.erase _
+  · exact nd
+
+theorem keepSubset (save : Bool) (w : Word) (ws : List Word) :
+    ∀ v ∈ keepWord save w ws, v ∈ ws := by
+  cases save
+  · exact fun _ h => List.mem_of_mem_erase h
+  · exact fun _ h => h
+
+theorem keepSet {ws : List Word} (nd : ws.Nodup) {w : Word} {U : Finset Word}
+    (eq : ws.toFinset = insert w U) :
+    (keepWord (decide (w ∈ U)) w ws).toFinset = U := by
+  by_cases hw : w ∈ U
+  · simp [keepWord, hw, eq, Finset.insert_eq_of_mem hw]
+  · simp [keepWord, hw, eraseWordSet nd, eq]
+
+theorem keepPairSet {ws : List Word} (nd : ws.Nodup) {a b : Word} {U : Finset Word}
+    (ab : a ≠ b) (eq : ws.toFinset = insert a (insert b U)) :
+    (keepWord (decide (b ∈ U)) b (keepWord (decide (a ∈ U)) a ws)).toFinset = U := by
+  have x : decide (a ∈ insert b U) = decide (a ∈ U) := by simp [ab]
+  have h := keepSet nd eq
+  rw [x] at h
+  exact keepSet (keepNodup nd _ _) h
+
+theorem getWord {ws : List Word} {x : Word} (h : x ∈ ws) :
+    ws.getD (ws.idxOf x) 0 = x := by
+  have inb := List.idxOf_lt_length_iff.mpr h
+  simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inb] using
+    List.getElem_idxOf inb
+
+
+variable {rows : Nat}
+
+def fullMask (rows : Nat) : Nat := 2 ^ rows - 1
+
+theorem notNat (v : BitVec rows) : (~~~v).toNat = fullMask rows ^^^ v.toNat := by
+  rw [← BitVec.xor_allOnes, BitVec.toNat_xor, Nat.xor_comm, BitVec.toNat_allOnes]
+  rfl
+
+theorem toNatAvailable (bank : List (BitVec rows)) (i : Nat) :
+    AvailableWord (fullMask rows) (bank.map BitVec.toNat) (bank.getD i 0).toNat := by
+  rw [List.getD_eq_getElem?_getD]
+  cases h : bank[i]? with
+  | none => exact Or.inl rfl
+  | some a => exact Or.inr (Or.inr (List.mem_map_of_mem (List.mem_of_getElem? h)))
+
+abbrev maskedFlat (m a : Word) : Prop := a &&& m = 0 ∨ a &&& m = m
+
+
+def flatSet (m : Word) (s : Finset (Word)) := s.filter (maskedFlat m)
+def visibleWords (m : Word) (s : Finset (Word)) := s.image fun w => w &&& m
+
+theorem flIns {m a : Word} {s : Finset (Word)} (ha : a ∉ s) :
+    (flatSet m (insert a s)).card = (flatSet m s).card + (if maskedFlat m a then 1 else 0) := by
+  by_cases f : maskedFlat m a <;> simp [flatSet,Finset.filter_insert,f,ha]
+
+theorem flLe (m a : Word) (s : Finset (Word)) :
+    (flatSet m (insert a s)).card ≤ (flatSet m s).card + (if maskedFlat m a then 1 else 0) := by
+  by_cases old : a ∈ s
+  · rw [Finset.insert_eq_of_mem old]
+    omega
+  · rw [flIns old]
+
+theorem prIns (m a : Word) (s : Finset (Word)) :
+    visibleWords m (insert a s) = insert (a &&& m) (visibleWords m s) := Finset.image_insert ..
+
+theorem cofNot {mask m : Nat} (sub : mask &&& m = m) (a : Word) :
+    (mask ^^^ a) &&& m = m ^^^ (a &&& m) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have h := congrArg (fun w : Nat => w.testBit i) sub
+  simp only [Nat.testBit_and, Nat.testBit_xor] at h ⊢
+  cases he : m.testBit i
+  · simp
+  · have hm : mask.testBit i = true := by simpa [he] using h
+    simp [hm]
+
+theorem cofBinary (m a b : Word) (d : Bool) :
+    binWord d a b &&& m = binWord d (a &&& m) (b &&& m) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  cases d <;> simp only [binWord, Bool.false_eq_true, ite_false, ite_true, Nat.testBit_and, Nat.testBit_or] <;>
+    cases m.testBit i <;> simp
+
+theorem flNot {mask m : Nat} (sub : mask &&& m = m) (a : Word) :
+    maskedFlat m (mask ^^^ a) ↔ maskedFlat m a := by
+  unfold maskedFlat
+  rw [cofNot sub]
+  constructor <;> intro h
+  · rcases h with h | h
+    · right
+      have hh := congrArg (fun v => m ^^^ v) h
+      simpa [← Nat.xor_assoc] using hh
+    · left
+      have hh := congrArg (fun v => m ^^^ v) h
+      simpa [← Nat.xor_assoc] using hh
+  · rcases h with h | h <;> simp [h]
+
+def projectedStock (m : Word) (s : Finset (Word)) := insert 0 (insert m (visibleWords m s))
+
+theorem flatCountCard (mask : Nat) {words : List Word} (nodup : words.Nodup) :
+    flatCount mask words = (flatSet mask words.toFinset).card := by
+  induction words with
+  | nil => rfl
+  | cons w ws ih =>
+    have nd := List.nodup_cons.mp nodup
+    have fresh : w ∉ ws.toFinset := by simpa using nd.1
+    have bool : maskFlat mask w = true ↔ maskedFlat mask w := by
+      simp [maskFlat, maskedFlat]
+    change (if maskFlat mask w then flatCount mask ws + 1 else flatCount mask ws) = _
+    rw [List.toFinset_cons, flIns fresh, ih nd.2]
+    by_cases h : maskedFlat mask w
+    · simp [h, bool.mpr h]
+    · have no : maskFlat mask w = false := Bool.eq_false_iff.mpr (fun ht => h (bool.mp ht))
+      simp [h, no]
+
+abbrev Witness := Word × Nat × Nat
+
+def witnessWord (w : Witness) : Word := w.1
+
+def essentialB (mask target : Word) (stock : List Word) (entry : Witness) : Bool :=
+  let (w,p,n) := entry
+  mask.testBit p && mask.testBit n && target.testBit p && !target.testBit n &&
+    (w.testBit p != w.testBit n) &&
+    stock.all (fun x => x == w || x.testBit p == x.testBit n)
+
+abbrev WordMoveStep := List (Word × Nat) × List (Word × Nat)
+abbrev WordMove := List WordMoveStep
+
+def mixStep (m : WordMoveStep) (w : Word) : Word :=
+  let left := List.rec 0 (fun (part,n) _ acc => ((w &&& part) <<< n) ||| acc) m.1
+  let right := List.rec 0 (fun (part,n) _ acc => ((w &&& part) >>> n) ||| acc) m.2
+  left ||| right
+
+def BitLinear (f : Word → Word) : Prop :=
+  ∀ w i, (f w).testBit i = true ↔ ∃ j, w.testBit j = true ∧ (f (2 ^ j)).testBit i = true
+
+theorem bitLinearZero : BitLinear (fun _ => 0) := by
+  simp [BitLinear]
+
+theorem bitLinearOr {f g : Word → Word} (hf : BitLinear f) (hg : BitLinear g) :
+    BitLinear (fun w => f w ||| g w) := by
+  intro w i
+  change ((f w ||| g w).testBit i = true) ↔ _
+  simp only [Nat.testBit_or, Bool.or_eq_true]
+  rw [hf w i, hg w i]
+  constructor
+  · rintro (⟨j,hw,hj⟩ | ⟨j,hw,hj⟩)
+    · exact ⟨j,hw,Or.inl hj⟩
+    · exact ⟨j,hw,Or.inr hj⟩
+  · rintro ⟨j,hw,hj | hj⟩
+    · exact Or.inl ⟨j,hw,hj⟩
+    · exact Or.inr ⟨j,hw,hj⟩
+
+theorem bitLinearLeft (mask n : Nat) : BitLinear (fun w => (w &&& mask) <<< n) := by
+  intro w i
+  simp only [Nat.testBit_shiftLeft, Nat.testBit_and, Nat.testBit_two_pow,
+    Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨h, hw, hm⟩
+    exact ⟨i-n,hw,h,rfl,hm⟩
+  · rintro ⟨j,hw,h,rfl,hm⟩
+    exact ⟨h,hw,hm⟩
+
+theorem bitLinearRight (mask n : Nat) : BitLinear (fun w => (w &&& mask) >>> n) := by
+  intro w i
+  simp only [Nat.testBit_shiftRight, Nat.testBit_and, Nat.testBit_two_pow,
+    Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨hw,hm⟩
+    exact ⟨n+i,hw,rfl,hm⟩
+  · rintro ⟨j,hw,rfl,hm⟩
+    exact ⟨hw,hm⟩
+
+theorem mixStepLinear (move : WordMoveStep) : BitLinear (mixStep move) := by
+  obtain ⟨left, right⟩ := move
+  unfold mixStep
+  apply bitLinearOr
+  · induction left with
+    | nil => exact bitLinearZero
+    | cons entry rest ih =>
+      obtain ⟨part, count⟩ := entry
+      exact bitLinearOr (bitLinearLeft part count) ih
+  · induction right with
+    | nil => exact bitLinearZero
+    | cons entry rest ih =>
+      obtain ⟨part, count⟩ := entry
+      exact bitLinearOr (bitLinearRight part count) ih
+
+def mixMove (move : WordMove) (w : Word) : Word :=
+  (List.rec (motive := fun _ => Word → Word) id
+    (fun step _ next w => next (mixStep step w)) move) w
+
+theorem bitLinearId : BitLinear id := by
+  intro w i
+  change w.testBit i = true ↔ ∃ j, w.testBit j = true ∧ (2 ^ j).testBit i = true
+  simp [Nat.testBit_two_pow]
+
+theorem bitLinearComp {f g : Word → Word} (hf : BitLinear f) (hg : BitLinear g) :
+    BitLinear (fun w => f (g w)) := by
+  intro w i
+  change (f (g w)).testBit i = true ↔ ∃ j, w.testBit j = true ∧ (f (g (2 ^ j))).testBit i = true
+  rw [hf]
+  constructor
+  · rintro ⟨j,gj,fj⟩
+    obtain ⟨k,wk,gk⟩ := (hg w j).mp gj
+    exact ⟨k,wk,(hf (g (2^k)) i).mpr ⟨j,gk,fj⟩⟩
+  · rintro ⟨j,wj,h⟩
+    obtain ⟨k,gk,fk⟩ := (hf (g (2^j)) i).mp h
+    exact ⟨k,(hg w k).mpr ⟨j,wj,gk⟩,fk⟩
+
+theorem mixMoveLinear (move : WordMove) : BitLinear (mixMove move) := by
+  induction move with
+  | nil => exact bitLinearId
+  | cons op ops ih =>
+    change BitLinear (fun w => mixMove ops (mixStep op w))
+    exact bitLinearComp ih (mixStepLinear op)
+
+def dagForceWord {α : Type} (word : Word) (cont : Word → α) : α :=
+  Nat.rec (cont 0) (fun k _ => cont (k + 1)) word
+
+theorem dagForceWordEq {α : Type} (word : Word) (cont : Word → α) :
+    dagForceWord word cont = cont word := by cases word <;> rfl
+
+def dagForceWords (words : List Word) (cont : List Word → Bool) : Bool :=
+  (List.rec (motive := fun _ => (List Word → Bool) → Bool) (fun k => k [])
+    (fun w _ next k => dagForceWord w (fun v => next (fun rest => k (v :: rest)))) words) cont
+
+theorem dagForceWordsEq (words : List Word) (cont : List Word → Bool) :
+    dagForceWords words cont = cont words := by
+  induction words generalizing cont with
+  | nil => rfl
+  | cons w ws ih =>
+    change dagForceWord w (fun v => dagForceWords ws (fun rest => cont (v :: rest))) = _
+    rw [dagForceWordEq, ih]
+
+def dagShift (mask : Word) (move : WordMove) (word : Word) : Word :=
+  mixMove move (word &&& mask)
+
+def dagShiftUnique (mask : Word) (move : WordMove) : Nat → Word → Bool :=
+  Nat.rec (fun _ => true) (fun i next occupied =>
+    if mask.testBit i then
+      dagForceWord (mixMove move (2^i)) (fun col =>
+        Nat.beq (col &&& occupied) 0 && dagForceWord (occupied ||| col) next)
+    else next occupied)
+
+theorem dagShiftLinear (mask : Word) (move : WordMove) : BitLinear (dagShift mask move) := by
+  apply bitLinearComp (mixMoveLinear move)
+  simpa using bitLinearRight mask 0
+
+theorem dagShiftBasis (mask : Word) (move : WordMove) (i : Nat) :
+    dagShift mask move (2 ^ i) = if mask.testBit i then mixMove move (2^i) else 0 := by
+  have select : 2 ^ i &&& mask = if mask.testBit i then 2^i else 0 := by
+    apply Nat.eq_of_testBit_eq
+    intro j
+    by_cases same : i = j
+    · subst j
+      simp only [Nat.testBit_and, Nat.testBit_two_pow, decide_true, Bool.true_and]
+      cases mask.testBit i <;> simp
+    · cases h : mask.testBit i <;> simp [Nat.testBit_and, Nat.testBit_two_pow, same, h]
+  rw [dagShift, select]
+  split
+  · rfl
+  · apply Nat.eq_of_testBit_eq
+    intro j
+    apply Bool.eq_iff_iff.mpr
+    rw [mixMoveLinear]
+    simp
+
+theorem dagShiftUniqueSpec {mask : Word} {move : WordMove} {n : Nat} {occupied : Word}
+    (ok : dagShiftUnique mask move n occupied = true) :
+    (∀ j < n, ∀ b, (dagShift mask move (2^j)).testBit b = true → occupied.testBit b = false) ∧
+    (∀ j < n, ∀ k < n, ∀ b, (dagShift mask move (2^j)).testBit b = true →
+      (dagShift mask move (2^k)).testBit b = true → j = k) := by
+  induction n generalizing occupied with
+  | zero => simp
+  | succ n ih =>
+    let col := mixMove move (2^n)
+    change (if mask.testBit n then dagForceWord col (fun w =>
+      Nat.beq (w &&& occupied) 0 && dagForceWord (occupied ||| w) (dagShiftUnique mask move n))
+      else dagShiftUnique mask move n occupied) = true at ok
+    cases active : mask.testBit n
+    · simp [active,dagForceWordEq] at ok
+      obtain ⟨existing,unique⟩ := ih ok
+      have dead : dagShift mask move (2^n) = 0 := by simp [dagShiftBasis,active]
+      refine ⟨?_,?_⟩
+      · intro j hj b h
+        by_cases same : j = n
+        · simp [same,dead] at h
+        · exact existing j (by omega) b h
+      · intro j hj k hk b a c
+        by_cases e : j = n
+        · simp [e,dead] at a
+        by_cases e' : k = n
+        · simp [e',dead] at c
+        exact unique j (by omega) k (by omega) b a c
+    · simp only [active,ite_true,dagForceWordEq,Bool.and_eq_true] at ok
+      have disjoint := Nat.beq_eq.mp ok.1
+      obtain ⟨existing,unique⟩ := ih ok.2
+      have colEq : dagShift mask move (2^n) = col := by simp [dagShiftBasis,active,col]
+      have old {j b : Nat} (hj : j < n) (h : (dagShift mask move (2^j)).testBit b = true) :
+          occupied.testBit b = false ∧ col.testBit b = false := by
+        simpa [Nat.testBit_or, Bool.or_eq_false_iff] using existing j hj b h
+      refine ⟨?_,?_⟩
+      · intro j hj b h
+        by_cases same : j = n
+        · rw [same,colEq] at h
+          have bit := congrArg (fun w => Nat.testBit w b) disjoint
+          simpa [Nat.testBit_and,h] using bit
+        · exact (old (by omega) h).1
+      · intro j hj k hk b a c
+        by_cases e : j = n
+        · by_cases e' : k = n
+          · exact e.trans e'.symm
+          · rw [e,colEq,(old (by omega) c).2] at a
+            contradiction
+        by_cases e' : k = n
+        · rw [e',colEq,(old (by omega) a).2] at c
+          contradiction
+        exact unique j (by omega) k (by omega) b a c
+
+theorem dagShiftGates {mask : Word} {move : WordMove} {width : Nat}
+    (bounded : Masked (fullMask width) mask) (checked : dagShiftUnique mask move width 0 = true) :
+    (∀ a b, dagShift mask move (a &&& b) = dagShift mask move a &&& dagShift mask move b) ∧
+    (∀ a b, dagShift mask move (a ||| b) = dagShift mask move a ||| dagShift mask move b) ∧
+    (∀ a b, dagShift mask move (a ^^^ b) = dagShift mask move a ^^^ dagShift mask move b) := by
+  let f := dagShift mask move
+  have lin := dagShiftLinear mask move
+  have uniq {j k i : Nat} (hj : (f (2^j)).testBit i = true) (hk : (f (2^k)).testBit i = true) : j = k := by
+    have within {m : Nat} (a : (f (2^m)).testBit i = true) : m < width := by
+      by_contra! big
+      have eq := congrArg (fun w => Nat.testBit w m) bounded
+      have zero : mask.testBit m = false := by
+        simpa [Masked,fullMask,Nat.testBit_and,Nat.testBit_two_pow_sub_one,show ¬m < width by omega] using eq.symm
+      simp [f,dagShiftBasis,zero] at a
+    exact (dagShiftUniqueSpec checked).2 j (within hj) k (within hk) i hj hk
+  refine ⟨?_,?_,?_⟩
+  · intro a b
+    apply Nat.eq_of_testBit_eq; intro i
+    apply Bool.eq_iff_iff.mpr
+    rw [Nat.testBit_and, Bool.and_eq_true, lin, lin, lin]
+    constructor
+    · rintro ⟨j,hj,h⟩
+      rw [Nat.testBit_and, Bool.and_eq_true] at hj
+      exact ⟨⟨j,hj.1,h⟩,⟨j,hj.2,h⟩⟩
+    · rintro ⟨⟨j,hj,q⟩,⟨k,hk,r⟩⟩
+      have same := uniq q r
+      subst k
+      exact ⟨j,by simp [Nat.testBit_and,hj,hk],q⟩
+  · intro a b
+    apply Nat.eq_of_testBit_eq; intro i
+    apply Bool.eq_iff_iff.mpr
+    rw [lin (a ||| b) i, Nat.testBit_or, Bool.or_eq_true, lin a i, lin b i]
+    simp only [Nat.testBit_or, Bool.or_eq_true]
+    constructor
+    · rintro ⟨j,(left | right),same⟩
+      · exact Or.inl ⟨j,left,same⟩
+      · exact Or.inr ⟨j,right,same⟩
+    · rintro (⟨j,left,same⟩ | ⟨j,right,same⟩)
+      · exact ⟨j,Or.inl left,same⟩
+      · exact ⟨j,Or.inr right,same⟩
+  · intro a b
+    apply Nat.eq_of_testBit_eq; intro i
+    have l := lin a i
+    have r := lin b i
+    have v := lin (a ^^^ b) i
+    cases pa : (f a).testBit i <;> cases pb : (f b).testBit i
+    · rw [Nat.testBit_xor,pa,pb]
+      apply Bool.eq_false_iff.mpr
+      intro yes
+      obtain ⟨j,hj,h⟩ := v.mp yes
+      have disj : a.testBit j = true ∨ b.testBit j = true := by
+        rw [Nat.testBit_xor] at hj
+        cases aj : a.testBit j <;> cases bj : b.testBit j <;> simp [aj,bj] at hj ⊢
+      rcases disj with da | db
+      · have := l.mpr ⟨j,da,h⟩
+        change (f a).testBit i = true at this
+        simp [pa] at this
+      · have := r.mpr ⟨j,db,h⟩
+        change (f b).testBit i = true at this
+        simp [pb] at this
+    · rw [Nat.testBit_xor,pa,pb]
+      apply v.mpr
+      obtain ⟨j,hj,h⟩ := r.mp pb
+      have notA : a.testBit j = false := Bool.eq_false_iff.mpr (fun yes => by
+        have := l.mpr ⟨j,yes,h⟩
+        change (f a).testBit i = true at this
+        simp [pa] at this)
+      exact ⟨j,by simp [Nat.testBit_xor,notA,hj],h⟩
+    · rw [Nat.testBit_xor,pa,pb]
+      apply v.mpr
+      obtain ⟨j,hj,h⟩ := l.mp pa
+      have notB : b.testBit j = false := Bool.eq_false_iff.mpr (fun yes => by
+        have := r.mpr ⟨j,yes,h⟩
+        change (f b).testBit i = true at this
+        simp [pb] at this)
+      exact ⟨j,by simp [Nat.testBit_xor,hj,notB],h⟩
+    · rw [Nat.testBit_xor,pa,pb]
+      apply Bool.eq_false_iff.mpr
+      intro yes
+      obtain ⟨j,hj,h⟩ := v.mp yes
+      obtain ⟨a',ha,q⟩ := l.mp pa
+      obtain ⟨b',hb,r⟩ := r.mp pb
+      have ea := uniq h q
+      have eb := uniq h r
+      rw [← ea] at ha
+      rw [← eb] at hb
+      simp [Nat.testBit_xor,ha,hb] at hj
+
+def hcsGateVal {rows : Nat} (bank : List (BitVec rows)) (g : PEqualNP.CircuitLowerBounds.Gate) :
+    BitVec rows :=
+  let args := g.inputs.map fun i => bank.getD i 0
+  match g.op with
+  | PEqualNP.CircuitLowerBounds.GateOp.and => args.foldr (· &&& ·) (BitVec.allOnes rows)
+  | PEqualNP.CircuitLowerBounds.GateOp.or => args.foldr (· ||| ·) 0
+  | PEqualNP.CircuitLowerBounds.GateOp.not => ~~~(args.headD 0)
+  | _ => 0
+
+def hcsStep {rows : Nat} (bank : List (BitVec rows)) (g : PEqualNP.CircuitLowerBounds.Gate) :
+    List (BitVec rows) :=
+  bank ++ [hcsGateVal bank g]
+
+theorem hcsGetDBit {rows : Nat} (bank : List (BitVec rows)) (i : Nat) (k : Nat) :
+    (bank.getD k 0).getLsbD i = (bank.map fun w => w.getLsbD i).getD k false := by
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases bank[k]? <;> simp
+
+theorem hcsAndBit {rows : Nat} (xs : List (BitVec rows)) (i : Fin rows) :
+    (xs.foldr (· &&& ·) (BitVec.allOnes rows)).getLsbD i.val = (xs.map fun w => w.getLsbD i.val).all id := by
+  induction xs with
+  | nil => simp [i.isLt]
+  | cons a t ih => simp only [List.foldr_cons, BitVec.getLsbD_and, List.map_cons, List.all_cons, id_eq, ih]
+
+theorem hcsOrBit {rows : Nat} (xs : List (BitVec rows)) (i : Fin rows) :
+    (xs.foldr (· ||| ·) 0).getLsbD i.val = (xs.map fun w => w.getLsbD i.val).any id := by
+  induction xs with
+  | nil => simp
+  | cons a t ih => simp only [List.foldr_cons, BitVec.getLsbD_or, List.map_cons, List.any_cons, id_eq, ih]
+
+theorem hcsGateBit {rows : Nat} (bank : List (BitVec rows)) (i : Fin rows)
+    (g : PEqualNP.CircuitLowerBounds.Gate)
+    (hop : g.op ∈ ({PEqualNP.CircuitLowerBounds.GateOp.and,
+      PEqualNP.CircuitLowerBounds.GateOp.or,
+      PEqualNP.CircuitLowerBounds.GateOp.not} : Set PEqualNP.CircuitLowerBounds.GateOp)) :
+    (hcsGateVal bank g).getLsbD i.val =
+      g.op.eval (g.inputs.map fun k => (bank.map fun w => w.getLsbD i.val).getD k false) := by
+  obtain ⟨op, ins⟩ := g
+  simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop
+  rcases hop with rfl | rfl | rfl
+  · simp only [hcsGateVal, PEqualNP.CircuitLowerBounds.GateOp.eval, hcsAndBit, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro k _
+    exact hcsGetDBit bank i.val k
+  · simp only [hcsGateVal, PEqualNP.CircuitLowerBounds.GateOp.eval, hcsOrBit, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro k _
+    exact hcsGetDBit bank i.val k
+  · simp only [hcsGateVal, PEqualNP.CircuitLowerBounds.GateOp.eval, BitVec.getLsbD_not, i.isLt,
+      decide_true, Bool.true_and]
+    cases ins with
+    | nil => simp
+    | cons k _ => simp only [List.map_cons, List.headD_cons, hcsGetDBit]
+
+theorem hcsFoldBits {rows : Nat} (bank : List (BitVec rows)) (i : Fin rows)
+    (gs : List PEqualNP.CircuitLowerBounds.Gate)
+    (hfan : ∀ g ∈ gs, g.op ∈ ({PEqualNP.CircuitLowerBounds.GateOp.and,
+      PEqualNP.CircuitLowerBounds.GateOp.or,
+      PEqualNP.CircuitLowerBounds.GateOp.not} : Set PEqualNP.CircuitLowerBounds.GateOp) ∧
+      g.inputs.length ≤ 2) :
+    (gs.foldl hcsStep bank).map (fun w => w.getLsbD i.val) =
+      gs.foldl (fun w g => w ++ [g.op.eval (g.inputs.map fun k => w.getD k false)])
+        (bank.map fun w => w.getLsbD i.val) := by
+  induction gs generalizing bank with
+  | nil => rfl
+  | cons g gs ih =>
+    simp only [List.foldl_cons]
+    have hstep : (hcsStep bank g).map (fun w => w.getLsbD i.val) =
+        (bank.map fun w => w.getLsbD i.val) ++
+          [g.op.eval (g.inputs.map fun k => (bank.map fun w => w.getLsbD i.val).getD k false)] := by
+      simp only [hcsStep, List.map_append, List.map_cons, List.map_nil,
+        hcsGateBit bank i g (hfan g List.mem_cons_self).1]
+    rw [ih (hcsStep bank g) (fun g' hg' => hfan g' (List.mem_cons_of_mem _ hg')), hstep]
+
+def hcsCheckPow (p : Nat → Bool) : Nat → Nat → Bool
+  | 0, s => p s
+  | k + 1, s => hcsCheckPow p k s && hcsCheckPow p k (s + 2 ^ k)
+
+theorem hcsCheckPow_spec {p : Nat → Bool} {k s i : Nat}
+    (h : hcsCheckPow p k s = true) (lo : s ≤ i) (hi : i < s + 2 ^ k) : p i = true := by
+  induction k generalizing s with
+  | zero =>
+    have e : i = s := by omega
+    simpa [hcsCheckPow, e] using h
+  | succ k ih =>
+    simp only [hcsCheckPow, Bool.and_eq_true] at h
+    by_cases hlt : i < s + 2 ^ k
+    · exact ih h.1 lo hlt
+    · exact ih h.2 (by omega) (by rw [Nat.pow_succ] at hi; omega)
+
+
+
+
+def GateWordMono (mask : Nat) (bank : List Word) (out : Word) : Prop :=
+  ∃ a b, AvailableWord mask bank a ∧ AvailableWord mask bank b ∧
+    (out = a &&& b ∨ out = a ||| b)
+
+theorem gateMonoOfAvailable {mask : Nat} {bank : List Word} {w : Word}
+    (av : AvailableWord mask bank w) : GateWordMono mask bank w :=
+  ⟨w, 0, av, Or.inl rfl, Or.inr (by simp)⟩
+
+def normWord (mask w : Word) : Word :=
+  if w < mask ^^^ w then w else mask ^^^ w
+
+theorem xor_cancel_left (mask w : Word) : mask ^^^ (mask ^^^ w) = w := by
+  rw [← Nat.xor_assoc, Nat.xor_self, Nat.zero_xor]
+
+theorem normWord_symm (mask w : Word) : normWord mask (mask ^^^ w) = normWord mask w := by
+  unfold normWord
+  rw [xor_cancel_left]
+  by_cases h : w < mask ^^^ w
+  · have h' : ¬(mask ^^^ w < w) := Nat.lt_asymm h
+    simp [h, h']
+  · by_cases h' : mask ^^^ w < w
+    · simp [h, h']
+    · have eq : w = mask ^^^ w := Nat.le_antisymm (Nat.le_of_not_lt h') (Nat.le_of_not_lt h)
+      rw [if_neg h', if_neg h]; exact eq
+
+theorem normWord_eq_or (mask w : Word) : normWord mask w = w ∨ normWord mask w = mask ^^^ w := by
+  unfold normWord; split <;> simp
+
+theorem normWord_idem (mask w : Word) : normWord mask (normWord mask w) = normWord mask w := by
+  rcases normWord_eq_or mask w with h | h
+  · rw [h, h]
+  · rw [h, normWord_symm, h]
+
+theorem normWord_zero (mask : Word) : normWord mask 0 = 0 := by
+  unfold normWord
+  rw [Nat.xor_zero]
+  by_cases h : 0 < mask
+  · rw [if_pos h]
+  · have hm : mask = 0 := Nat.eq_zero_of_not_pos h
+    rw [hm]; rfl
+
+theorem normWord_mask (mask : Word) : normWord mask mask = 0 := by
+  have h : normWord mask (mask ^^^ 0) = normWord mask 0 := normWord_symm mask 0
+  rwa [Nat.xor_zero, normWord_zero] at h
+
+theorem masked_xor {mask w : Word} (hw : Masked mask w) : Masked mask (mask ^^^ w) := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have bit := congrArg (fun n : Nat => n.testBit i) hw
+  simp only [Nat.testBit_and, Nat.testBit_xor] at bit ⊢
+  cases hm : mask.testBit i <;> simp_all
+
+theorem masked_norm {mask w : Word} (hw : Masked mask w) : Masked mask (normWord mask w) := by
+  rcases normWord_eq_or mask w with h | h
+  · rw [h]; exact hw
+  · rw [h]; exact masked_xor hw
+
+theorem proper_xor {mask w : Word} (hp : properWord mask w) : properWord mask (mask ^^^ w) := by
+  refine ⟨?_, ?_⟩
+  · intro h
+    have := congrArg (fun x => mask ^^^ x) h
+    rw [xor_cancel_left, Nat.xor_zero] at this
+    exact hp.2 this
+  · intro h
+    have := congrArg (fun x => mask ^^^ x) h
+    rw [xor_cancel_left, Nat.xor_self] at this
+    exact hp.1 this
+
+theorem proper_norm {mask w : Word} (hp : properWord mask w) : properWord mask (normWord mask w) := by
+  rcases normWord_eq_or mask w with h | h
+  · rw [h]; exact hp
+  · rw [h]; exact proper_xor hp
+
+theorem demorgan_and {mask a b : Word} (ma : Masked mask a) (mb : Masked mask b) :
+    mask ^^^ (a &&& b) = (mask ^^^ a) ||| (mask ^^^ b) := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have ba := congrArg (fun n : Nat => n.testBit i) ma
+  have bb := congrArg (fun n : Nat => n.testBit i) mb
+  simp only [Nat.testBit_and, Nat.testBit_or, Nat.testBit_xor] at ba bb ⊢
+  cases hm : mask.testBit i <;> cases ha : a.testBit i <;> cases hb : b.testBit i <;> simp_all
+
+theorem demorgan_or {mask a b : Word} (ma : Masked mask a) (mb : Masked mask b) :
+    mask ^^^ (a ||| b) = (mask ^^^ a) &&& (mask ^^^ b) := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have ba := congrArg (fun n : Nat => n.testBit i) ma
+  have bb := congrArg (fun n : Nat => n.testBit i) mb
+  simp only [Nat.testBit_and, Nat.testBit_or, Nat.testBit_xor] at ba bb ⊢
+  cases hm : mask.testBit i <;> cases ha : a.testBit i <;> cases hb : b.testBit i <;> simp_all
+
+theorem masked_and_self_xor {mask a : Word} (ma : Masked mask a) : a &&& (mask ^^^ a) = 0 := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have ba := congrArg (fun n : Nat => n.testBit i) ma
+  simp only [Nat.testBit_and, Nat.testBit_xor, Nat.zero_testBit] at ba ⊢
+  cases hm : mask.testBit i <;> cases ha : a.testBit i <;> simp_all
+
+theorem masked_or_self_xor {mask a : Word} (ma : Masked mask a) : a ||| (mask ^^^ a) = mask := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have ba := congrArg (fun n : Nat => n.testBit i) ma
+  simp only [Nat.testBit_and, Nat.testBit_or, Nat.testBit_xor] at ba ⊢
+  cases hm : mask.testBit i <;> cases ha : a.testBit i <;> simp_all
+
+theorem masked_or_mask {mask a : Word} (ma : Masked mask a) : a ||| mask = mask := by
+  apply Nat.eq_of_testBit_eq; intro i
+  have ba := congrArg (fun n : Nat => n.testBit i) ma
+  simp only [Nat.testBit_and, Nat.testBit_or] at ba ⊢
+  cases hm : mask.testBit i <;> cases ha : a.testBit i <;> simp_all
+
+def AvBin (mask : Word) (bank : List Word) (w : Word) : Prop :=
+  w = 0 ∨ w = mask ∨ w ∈ bank ∨ (mask ^^^ w) ∈ bank
+
+theorem avBin_not {mask : Word} {bank : List Word} {w : Word}
+    (h : AvBin mask bank w) : AvBin mask bank (mask ^^^ w) := by
+  rcases h with rfl | hmask | hm | hm
+  · exact Or.inr (Or.inl (Nat.xor_zero mask))
+  · rw [hmask]; exact Or.inl (Nat.xor_self mask)
+  · exact Or.inr (Or.inr (Or.inr (by rwa [xor_cancel_left])))
+  · exact Or.inr (Or.inr (Or.inl hm))
+
+theorem avBin_weaken {mask : Word} {small big : List Word} {w : Word}
+    (sub : ∀ x ∈ small, AvBin mask big x) (av : AvBin mask small w) : AvBin mask big w := by
+  rcases av with rfl | rfl | h | h
+  · exact Or.inl rfl
+  · exact Or.inr (Or.inl rfl)
+  · exact sub w h
+  · simpa [xor_cancel_left] using avBin_not (sub (mask ^^^ w) h)
+
+theorem avBin_of_av {mask : Word} {bank : List Word} {w : Word}
+    (h : AvailableWord mask bank w) : AvBin mask bank w := by
+  rcases h with rfl | rfl | hm
+  · exact Or.inl rfl
+  · exact Or.inr (Or.inl rfl)
+  · exact Or.inr (Or.inr (Or.inl hm))
+
+theorem masked_avBin {mask : Word} {bank : List Word} {w : Word}
+    (all : ∀ x ∈ bank, Masked mask x) (av : AvBin mask bank w) : Masked mask w := by
+  rcases av with rfl | rfl | hm | hm
+  · simp [Masked]
+  · simp [Masked]
+  · exact all _ hm
+  · simpa [xor_cancel_left] using masked_xor (all _ hm)
+
+def GateBin (mask : Word) (bank : List Word) (out : Word) : Prop :=
+  ∃ a b, AvBin mask bank a ∧ AvBin mask bank b ∧ (out = a &&& b ∨ out = a ||| b)
+
+theorem gateBin_weaken {mask : Word} {small big : List Word} {out : Word}
+    (sub : ∀ x ∈ small, AvBin mask big x) (g : GateBin mask small out) : GateBin mask big out := by
+  rcases g with ⟨a, b, ha, hb, eq⟩
+  exact ⟨a, b, avBin_weaken sub ha, avBin_weaken sub hb, eq⟩
+
+theorem masked_gateBin {mask : Word} {bank : List Word} {out : Word}
+    (all : ∀ x ∈ bank, Masked mask x) (g : GateBin mask bank out) : Masked mask out := by
+  rcases g with ⟨a, b, ha, hb, rfl | rfl⟩
+  · have ma := masked_avBin all ha; have mb := masked_avBin all hb
+    simp only [Masked] at ma mb ⊢; rw [Nat.land_assoc, mb]
+  · have ma := masked_avBin all ha; have mb := masked_avBin all hb
+    apply Nat.eq_of_testBit_eq; intro i
+    have ba := congrArg (fun n : Nat => n.testBit i) ma
+    have bb := congrArg (fun n : Nat => n.testBit i) mb
+    simp only [Nat.testBit_and, Nat.testBit_or] at ba bb ⊢
+    cases hm : mask.testBit i <;> simp_all
+
+def WordBuildsBin (mask : Word) (roots : List Word) : List Word → Prop
+  | [] => True
+  | w :: ws => GateBin mask roots w ∧ WordBuildsBin mask (w :: roots) ws
+
+def BinLower (mask : Word) (roots : List Word) (target : Word) (minimum : Nat) : Prop :=
+  ∀ values, WordBuildsBin mask roots values →
+    AvBin mask (values ++ roots) target → minimum ≤ values.length
+
+theorem buildsBin_weaken {mask : Word} {small big values : List Word}
+    (supply : ∀ w ∈ small, AvBin mask big w) (build : WordBuildsBin mask small values) :
+    WordBuildsBin mask big values := by
+  induction values generalizing small big with
+  | nil => trivial
+  | cons v vs ih =>
+    refine ⟨gateBin_weaken supply build.1, ih ?_ build.2⟩
+    intro w hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact Or.inr (Or.inr (Or.inl List.mem_cons_self))
+    · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ hx)))) (supply _ hw)
+
+theorem buildsBin_append {mask : Word} {roots first second : List Word}
+    (left : WordBuildsBin mask roots first)
+    (right : WordBuildsBin mask (first ++ roots) second) :
+    WordBuildsBin mask roots (first ++ second) := by
+  induction first generalizing roots with
+  | nil => exact right
+  | cons w ws ih =>
+    refine ⟨left.1, ih left.2 ?_⟩
+    exact buildsBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (by
+      simpa [List.mem_append, List.mem_cons, or_assoc, or_left_comm] using hx)))) right
+
+def binOp4 (mask : Word) (op : Nat) (a b : Word) : Word :=
+  if op == 0 then a &&& b
+  else if op == 1 then a ||| b
+  else if op == 2 then a &&& (mask ^^^ b)
+  else (mask ^^^ a) &&& b
+
+def normBinOp4 (mask : Word) (op : Nat) (a b : Word) : Word :=
+  normWord mask (binOp4 mask op a b)
+
+def swapOp4 (op : Nat) : Nat :=
+  if op == 2 then 3 else if op == 3 then 2 else op
+
+theorem swapOp4_lt {op : Nat} (h : op < 4) : swapOp4 op < 4 := by
+  unfold swapOp4
+  split
+  · decide
+  · split
+    · decide
+    · exact h
+
+theorem binOp4_swap (mask : Word) {op : Nat} (hop : op < 4) (a b : Word) :
+    binOp4 mask (swapOp4 op) b a = binOp4 mask op a b := by
+  have : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+  rcases this with rfl | rfl | rfl | rfl <;>
+    simp [binOp4, swapOp4, Nat.land_comm, Nat.lor_comm]
+
+theorem normBinOp4_swap (mask : Word) {op : Nat} (hop : op < 4) (a b : Word) :
+    normBinOp4 mask (swapOp4 op) b a = normBinOp4 mask op a b := by
+  unfold normBinOp4; rw [binOp4_swap mask hop]
+
+theorem gateBin_normBinOp4 {mask : Word} {bank : List Word} {op : Nat} {a b : Word}
+    (hop : op < 4) (ma : Masked mask a) (mb : Masked mask b)
+    (ha : AvBin mask bank a) (hb : AvBin mask bank b) :
+    GateBin mask bank (normBinOp4 mask op a b) := by
+  have hna := avBin_not ha
+  have hnb := avBin_not hb
+  have mna := masked_xor ma
+  have mnb := masked_xor mb
+  have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+  unfold normBinOp4
+  rcases normWord_eq_or mask (binOp4 mask op a b) with heq | heq
+  · rw [heq]
+    rcases hcase with rfl | rfl | rfl | rfl
+    · exact ⟨a, b, ha, hb, Or.inl rfl⟩
+    · exact ⟨a, b, ha, hb, Or.inr rfl⟩
+    · exact ⟨a, mask ^^^ b, ha, hnb, Or.inl rfl⟩
+    · exact ⟨mask ^^^ a, b, hna, hb, Or.inl rfl⟩
+  · rw [heq]
+    rcases hcase with rfl | rfl | rfl | rfl
+    · exact ⟨mask ^^^ a, mask ^^^ b, hna, hnb, Or.inr (demorgan_and ma mb)⟩
+    · exact ⟨mask ^^^ a, mask ^^^ b, hna, hnb, Or.inl (demorgan_or ma mb)⟩
+    · refine ⟨mask ^^^ a, b, hna, hb, Or.inr ?_⟩
+      change mask ^^^ (a &&& (mask ^^^ b)) = (mask ^^^ a) ||| b
+      rw [demorgan_and ma mnb, xor_cancel_left]
+    · refine ⟨a, mask ^^^ b, ha, hnb, Or.inr ?_⟩
+      change mask ^^^ ((mask ^^^ a) &&& b) = a ||| (mask ^^^ b)
+      rw [demorgan_and mna mb, xor_cancel_left]
+
+def LiveBin (mask target : Word) : Nat → Finset Word → Prop
+  | 0, S => S = {normWord mask target} ∧ properWord mask target
+  | k + 1, S =>
+    ∃ (U : Finset Word) (a b : Word) (op : Nat),
+      op < 4 ∧ S = insert a (insert b U) ∧
+      properWord mask a ∧ properWord mask b ∧ a ≠ b ∧
+      normWord mask a = a ∧ normWord mask b = b ∧
+      normBinOp4 mask op a b ∉ insert a (insert b U) ∧
+      LiveBin mask target k (insert (normBinOp4 mask op a b) U)
+
+theorem LiveBin.stop {mask target : Word} (hp : properWord mask target) :
+    LiveBin mask target 0 {normWord mask target} := ⟨rfl, hp⟩
+
+theorem LiveBin.step {mask target : Word} {k : Nat} {U : Finset Word} {a b : Word} {op : Nat}
+    (hop : op < 4) (ha : properWord mask a) (hb : properWord mask b) (hab : a ≠ b)
+    (na : normWord mask a = a) (nb : normWord mask b = b)
+    (hfresh : normBinOp4 mask op a b ∉ insert a (insert b U))
+    (tail : LiveBin mask target k (insert (normBinOp4 mask op a b) U)) :
+    LiveBin mask target (k + 1) (insert a (insert b U)) :=
+  ⟨U, a, b, op, hop, rfl, ha, hb, hab, na, nb, hfresh, tail⟩
+
+theorem LiveBin.ind {mask target : Word}
+    {motive : ∀ (k : Nat) (S : Finset Word), LiveBin mask target k S → Prop}
+    (stop : ∀ (hp : properWord mask target), motive 0 {normWord mask target} (LiveBin.stop hp))
+    (step : ∀ {k : Nat} {U : Finset Word} {a b : Word} {op : Nat}
+      (hop : op < 4) (ha : properWord mask a) (hb : properWord mask b) (hab : a ≠ b)
+      (na : normWord mask a = a) (nb : normWord mask b = b)
+      (hfresh : normBinOp4 mask op a b ∉ insert a (insert b U))
+      (tail : LiveBin mask target k (insert (normBinOp4 mask op a b) U)),
+      motive k (insert (normBinOp4 mask op a b) U) tail →
+      motive (k + 1) (insert a (insert b U)) (LiveBin.step hop ha hb hab na nb hfresh tail))
+    {k : Nat} {S : Finset Word} (h : LiveBin mask target k S) : motive k S h := by
+  induction k generalizing S with
+  | zero =>
+    obtain ⟨rfl, hp⟩ := h
+    exact stop hp
+  | succ k ih =>
+    obtain ⟨U, a, b, op, hop, rfl, ha, hb, hab, na, nb, hf, tail⟩ := h
+    exact step hop ha hb hab na nb hf tail (ih tail)
+
+theorem liveBinProps {mask target : Word} {k : Nat} {S : Finset Word}
+    (h : LiveBin mask target k S) : ∀ a ∈ S, properWord mask a ∧ normWord mask a = a := by
+  induction h using LiveBin.ind with
+  | stop hp =>
+    intro a ha
+    rw [Finset.mem_singleton.mp ha]
+    exact ⟨proper_norm hp, normWord_idem mask target⟩
+  | step hop ha hb hab na nb hf tail ih =>
+    simp only [Finset.forall_mem_insert]
+    exact ⟨⟨ha, na⟩, ⟨hb, nb⟩, fun w hw => ih w (Finset.mem_insert_of_mem hw)⟩
+
+theorem liveBinSize {mask target : Word} {k : Nat} {S : Finset Word}
+    (h : LiveBin mask target k S) : S.card ≤ k + 1 := by
+  induction h using LiveBin.ind with
+  | stop => simp
+  | @step k U a b op hop ha hb hab na nb hf tail ih =>
+    have hu : normBinOp4 mask op a b ∉ U := fun hm =>
+      hf (Finset.mem_insert_of_mem (Finset.mem_insert_of_mem hm))
+    rw [Finset.card_insert_of_notMem hu] at ih
+    have h1 := Finset.card_insert_le a (insert b U)
+    have h2 := Finset.card_insert_le b U
+    omega
+
+def binWitness (mask : Word) (nws : List Word) (w : Word) : Prop :=
+  ∃ op a b, op < 4 ∧ a ∈ nws ∧ b ∈ nws ∧ properWord mask a ∧ properWord mask b ∧
+    normWord mask a = a ∧ normWord mask b = b ∧ a ≠ b ∧ w = normBinOp4 mask op a b
+
+theorem classifyGateBin {mask : Word} {bank : List Word} {out : Word}
+    (all : ∀ w ∈ bank, Masked mask w) (g : GateBin mask bank out) :
+    wordRep mask (bank.map (normWord mask)) (normWord mask out) ∨
+    binWitness mask (bank.map (normWord mask)) (normWord mask out) := by
+  let nbank := bank.map (normWord mask)
+  have c0 : wordRep mask nbank 0 := Or.inr fun h => h.1 rfl
+  have cnorm (x : Word) (hx : AvBin mask bank x) :
+      x = 0 ∨ x = mask ∨ (normWord mask x ∈ nbank ∧ properWord mask (normWord mask x)) := by
+    by_cases hz : x = 0
+    · exact Or.inl hz
+    by_cases hm : x = mask
+    · exact Or.inr (Or.inl hm)
+    have hp : properWord mask x := ⟨hz, hm⟩
+    refine Or.inr (Or.inr ⟨?_, proper_norm hp⟩)
+    rcases (hx.resolve_left hz).resolve_left hm with hmem | hmem
+    · exact List.mem_map_of_mem hmem
+    · rw [← normWord_symm]; exact List.mem_map_of_mem hmem
+  rcases g with ⟨a, b, ha, hb, eq⟩
+  have ma := masked_avBin all ha
+  have mb := masked_avBin all hb
+  have trivial_word (w : Word) (hw : AvBin mask bank w) : wordRep mask nbank (normWord mask w) := by
+    rcases cnorm w hw with rfl | rfl | ⟨hm, _⟩
+    · rw [normWord_zero]; exact c0
+    · rw [normWord_mask]; exact c0
+    · exact Or.inl hm
+  rcases cnorm a ha with rfl | rfl | ⟨hma, pa⟩
+  · rcases eq with rfl | rfl
+    · simp only [Nat.zero_and, normWord_zero]; exact Or.inl c0
+    · simp only [Nat.zero_or]; exact Or.inl (trivial_word b hb)
+  · rcases eq with rfl | rfl
+    · rw [Nat.land_comm, mb]; exact Or.inl (trivial_word b hb)
+    · rw [Nat.lor_comm, masked_or_mask mb, normWord_mask]; exact Or.inl c0
+  rcases cnorm b hb with rfl | rfl | ⟨hmb, pb⟩
+  · rcases eq with rfl | rfl
+    · simp only [Nat.and_zero, normWord_zero]; exact Or.inl c0
+    · simp only [Nat.or_zero]; exact Or.inl (trivial_word a ha)
+  · rcases eq with rfl | rfl
+    · rw [ma]; exact Or.inl (trivial_word a ha)
+    · rw [masked_or_mask ma, normWord_mask]; exact Or.inl c0
+  let na := normWord mask a
+  let nb := normWord mask b
+  have mna : Masked mask na := masked_norm ma
+  have mnb : Masked mask nb := masked_norm mb
+  by_cases same : na = nb
+  · have hrel : b = a ∨ b = mask ^^^ a := by
+      rcases normWord_eq_or mask a with ea | ea <;> rcases normWord_eq_or mask b with eb | eb
+      · left; exact eb.symm.trans (same.symm.trans ea)
+      · right
+        have h1 : a = mask ^^^ b := ea.symm.trans (same.trans eb)
+        have := congrArg (fun z => mask ^^^ z) h1
+        rw [xor_cancel_left] at this; exact this.symm
+      · right; exact eb.symm.trans (same.symm.trans ea)
+      · left
+        have h1 : mask ^^^ a = mask ^^^ b := ea.symm.trans (same.trans eb)
+        have := congrArg (fun z => mask ^^^ z) h1
+        rw [xor_cancel_left, xor_cancel_left] at this; exact this.symm
+    rcases hrel with rfl | rfl <;> rcases eq with rfl | rfl
+    · rw [Nat.and_self]; exact Or.inl (Or.inl hma)
+    · rw [Nat.or_self]; exact Or.inl (Or.inl hma)
+    · rw [masked_and_self_xor ma, normWord_zero]; exact Or.inl c0
+    · rw [masked_or_self_xor ma, normWord_mask]; exact Or.inl c0
+  -- General case: na ≠ nb, map all 8 sign/op combinations to op ∈ {0,1,2,3}!
+  have ea : a = na ∨ a = mask ^^^ na := by
+    rcases normWord_eq_or mask a with h | h
+    · exact Or.inl h.symm
+    · right; have := congrArg (fun z => mask ^^^ z) h; rw [xor_cancel_left] at this; exact this.symm
+  have eb : b = nb ∨ b = mask ^^^ nb := by
+    rcases normWord_eq_or mask b with h | h
+    · exact Or.inl h.symm
+    · right; have := congrArg (fun z => mask ^^^ z) h; rw [xor_cancel_left] at this; exact this.symm
+  have mkWit (op : Nat) (hop : op < 4) (heq : normWord mask out = normBinOp4 mask op na nb) :
+      binWitness mask nbank (normWord mask out) :=
+    ⟨op, na, nb, hop, hma, hmb, pa, pb, normWord_idem mask a, normWord_idem mask b, same, heq⟩
+  right
+  rcases eq with hout | hout <;> rcases ea with hea | hea <;> rcases eb with heb | heb
+  · exact mkWit 0 (by decide) (by rw [hout, hea, heb]; rfl)
+  · exact mkWit 2 (by decide) (by rw [hout, hea, heb]; rfl)
+  · exact mkWit 3 (by decide) (by rw [hout, hea, heb]; rfl)
+  · exact mkWit 1 (by decide) (by rw [hout, hea, heb, ← demorgan_or mna mnb, normWord_symm]; rfl)
+  · exact mkWit 1 (by decide) (by rw [hout, hea, heb]; rfl)
+  · exact mkWit 3 (by decide) (by
+      have h1 : mask ^^^ ((mask ^^^ na) &&& nb) = na ||| (mask ^^^ nb) := by
+        rw [demorgan_and (masked_xor mna) mnb, xor_cancel_left]
+      rw [hout, hea, heb, ← h1, normWord_symm]; rfl)
+  · exact mkWit 2 (by decide) (by
+      have h1 : mask ^^^ (na &&& (mask ^^^ nb)) = (mask ^^^ na) ||| nb := by
+        rw [demorgan_and mna (masked_xor mnb), xor_cancel_left]
+      rw [hout, hea, heb, ← h1, normWord_symm]; rfl)
+  · exact mkWit 0 (by decide) (by rw [hout, hea, heb, ← demorgan_and mna mnb, normWord_symm]; rfl)
+
+theorem pullBin {mask target : Word} {nws : List Word} {z : Word} {k : Nat} {S : Finset Word}
+    (h : LiveBin mask target k S)
+    (hz : wordRep mask nws z ∨ binWitness mask nws z) (sub : ∀ a ∈ S, a ∈ nws ++ [z]) :
+    ∃ k' S', k' ≤ k + 1 ∧ LiveBin mask target k' S' ∧ ∀ a ∈ S', a ∈ nws := by
+  by_cases hm : z ∈ S
+  · by_cases hw : z ∈ nws
+    · refine ⟨k, S, by omega, h, ?_⟩
+      intro a ha
+      rcases (by simpa using sub a ha : a ∈ nws ∨ a = z) with hu | rfl
+      · exact hu
+      · exact hw
+    · have hp := (liveBinProps h z hm).1
+      rcases hz with hr | ⟨op, a, b, hop, ha, hb, pa, pb, na, nb, hab, eq⟩
+      · exact False.elim ((hr.resolve_left hw) hp)
+      · subst z
+        let U := S.erase (normBinOp4 mask op a b)
+        have ht : LiveBin mask target k (insert (normBinOp4 mask op a b) U) := by
+          simpa [U, Finset.insert_erase hm] using h
+        have hu : ∀ v ∈ U, v ∈ nws := by
+          intro v hv
+          obtain ⟨hne, hmem⟩ := Finset.mem_erase.mp hv
+          simpa [hne] using sub v hmem
+        have hf : normBinOp4 mask op a b ∉ insert a (insert b U) := by
+          intro hh
+          rcases Finset.mem_insert.mp hh with eq | u
+          · exact hw (eq.symm ▸ ha)
+          rcases Finset.mem_insert.mp u with eq | u
+          · exact hw (eq.symm ▸ hb)
+          · exact hw (hu _ u)
+        exact ⟨k + 1, insert a (insert b U), Nat.le_refl _,
+          LiveBin.step hop pa pb hab na nb hf ht, by simpa using And.intro ha (And.intro hb hu)⟩
+  · refine ⟨k, S, by omega, h, ?_⟩
+    intro a ha
+    have hn : a ≠ z := fun hh => hm (hh ▸ ha)
+    simpa [hn] using sub a ha
+
+theorem extractBinLive {mask target : Word} {roots values : List Word}
+    (all : ∀ w ∈ roots, Masked mask w) (builds : WordBuildsBin mask roots values)
+    (hit : AvBin mask (values ++ roots) target) (p : properWord mask target) :
+    ∃ k S, k ≤ values.length ∧ LiveBin mask target k S ∧ ∀ w ∈ S, w ∈ roots.map (normWord mask) := by
+  have hm : normWord mask target ∈ (values ++ roots).map (normWord mask) := by
+    rcases (hit.resolve_left p.1).resolve_left p.2 with hmem | hmem
+    · exact List.mem_map_of_mem hmem
+    · rw [← normWord_symm]; exact List.mem_map_of_mem hmem
+  induction values generalizing roots with
+  | nil =>
+    exact ⟨0, {normWord mask target}, Nat.zero_le _, LiveBin.stop p, by simpa using hm⟩
+  | cons w ws ih =>
+    have next : ∀ v ∈ w :: roots, Masked mask v := by
+      intro v hv
+      rcases List.mem_cons.mp hv with rfl | hv
+      · exact masked_gateBin all builds.1
+      · exact all _ hv
+    have ht : AvBin mask (ws ++ w :: roots) target := by
+      rcases hit with rfl | rfl | hmem | hmem
+      · exact Or.inl rfl
+      · exact Or.inr (Or.inl rfl)
+      · exact Or.inr (Or.inr (Or.inl (by simpa [List.mem_append, List.mem_cons, or_assoc, or_left_comm] using hmem)))
+      · exact Or.inr (Or.inr (Or.inr (by simpa [List.mem_append, List.mem_cons, or_assoc, or_left_comm] using hmem)))
+    have hm' : normWord mask target ∈ (ws ++ w :: roots).map (normWord mask) := by
+      rcases (ht.resolve_left p.1).resolve_left p.2 with hmem | hmem
+      · exact List.mem_map_of_mem hmem
+      · rw [← normWord_symm]; exact List.mem_map_of_mem hmem
+    obtain ⟨k, S, hk, live, sub⟩ := ih next builds.2 ht hm'
+    have available : ∀ v ∈ S, v ∈ roots.map (normWord mask) ++ [normWord mask w] := by
+      intro v h
+      simpa [List.map_cons, or_comm] using sub v h
+    obtain ⟨k', S', hk', hl, hsub⟩ := pullBin live (classifyGateBin all builds.1) available
+    exact ⟨k', S', by simp only [List.length_cons]; omega, hl, hsub⟩
+
+theorem agreesNorm {i j mask w : Word} (m : AgreesAt i j mask) (hw : AgreesAt i j w) :
+    AgreesAt i j (normWord mask w) := by
+  rcases normWord_eq_or mask w with h | h
+  · rw [h]; exact hw
+  · rw [h]; simp only [AgreesAt, Nat.testBit_xor] at m hw ⊢; rw [m, hw]
+
+theorem liveBinAgrees {mask target : Word} {i j k : Nat} {S : Finset Word}
+    (h : LiveBin mask target k S) (m : AgreesAt i j mask)
+    (all : ∀ w ∈ S, AgreesAt i j w) : AgreesAt i j target := by
+  induction h using LiveBin.ind with
+  | stop =>
+    have hn := all _ (Finset.mem_singleton_self _)
+    rcases normWord_eq_or mask target with h | h
+    · rwa [h] at hn
+    · rw [h] at hn
+      change mask.testBit i = mask.testBit j at m
+      change (mask ^^^ target).testBit i = (mask ^^^ target).testBit j at hn
+      rw [Nat.testBit_xor, Nat.testBit_xor, m] at hn
+      change target.testBit i = target.testBit j
+      cases hmj : mask.testBit j <;> cases hti : target.testBit i <;> cases htj : target.testBit j <;> simp_all
+  | @step k U a b op hop pa pb hab na nb hf tail ih =>
+    apply ih
+    intro w hw
+    rcases Finset.mem_insert.mp hw with rfl | hw
+    · unfold normBinOp4
+      apply agreesNorm m
+      have aa : a.testBit i = a.testBit j := all a (Finset.mem_insert_self _ _)
+      have bb : b.testBit i = b.testBit j := all b (Finset.mem_insert_of_mem (Finset.mem_insert_self _ _))
+      have mm : mask.testBit i = mask.testBit j := m
+      have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+      rcases hcase with rfl | rfl | rfl | rfl <;>
+        simp [binOp4, AgreesAt, Nat.testBit_and, Nat.testBit_or, Nat.testBit_xor, aa, bb, mm]
+    · exact all _ (Finset.mem_insert_of_mem (Finset.mem_insert_of_mem hw))
+
+theorem essentialRequiredBin {mask target : Word} {stock : List Word} {entry : Witness}
+    {S : Finset Word} {k : Nat}
+    (ok : essentialB mask target stock entry = true)
+    (sub : ∀ w ∈ S, w ∈ stock.map (normWord mask)) (live : LiveBin mask target k S) :
+    normWord mask (witnessWord entry) ∈ S := by
+  obtain ⟨w, p, n⟩ := entry
+  simp only [essentialB, Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨⟨⟨mp, mn⟩, tp⟩, tn⟩, unequal⟩, rest⟩ := ok
+  by_contra no
+  have all : ∀ x ∈ S, AgreesAt p n x := by
+    intro x hx
+    obtain ⟨orig, omem, rfl⟩ := List.mem_map.mp (sub x hx)
+    have horig : orig ≠ w := fun e => no (by simpa [witnessWord, e] using hx)
+    have h := List.all_eq_true.mp rest orig omem
+    have hag : AgreesAt p n orig := by simpa [horig, AgreesAt] using h
+    exact agreesNorm (mp.trans mn.symm) hag
+  have agree := liveBinAgrees live (mp.trans mn.symm) all
+  have falseBit : target.testBit n = false := by simpa using tn
+  simp [AgreesAt, tp, falseBit] at agree
+
+theorem essentialWordsInBin {mask target : Word} {stock : List Word} {witnesses : List Witness}
+    {S : Finset Word} {k : Nat}
+    (ok : witnesses.all (essentialB mask target stock) = true)
+    (sub : ∀ w ∈ S, w ∈ stock.map (normWord mask)) (live : LiveBin mask target k S) :
+    (witnesses.map (fun e => normWord mask (witnessWord e))).toFinset ⊆ S := by
+  intro w hw
+  obtain ⟨entry, mem, rfl⟩ := List.mem_map.mp (List.mem_toFinset.mp hw)
+  exact essentialRequiredBin (List.all_eq_true.mp ok entry mem) sub live
+
+theorem essentialLowerBin {mask target : Word} {stock : List Word} {witnesses : List Witness} {minimum : Nat}
+    (proper : properWord mask target)
+    (masked : ∀ w ∈ stock, Masked mask w)
+    (ok : witnesses.all (essentialB mask target stock) = true)
+    (bound : minimum ≤ (witnesses.map (fun e => normWord mask (witnessWord e))).toFinset.card - 1) :
+    BinLower mask stock target minimum := by
+  intro values build hit
+  obtain ⟨k, S, hk, live, sub⟩ := extractBinLive masked build hit proper
+  have card := Finset.card_le_card (essentialWordsInBin ok sub live)
+  have size := liveBinSize live
+  omega
+
+def buildableBin (m g : Word) : Nat → Finset Word → Prop
+  | 0, s => g ∈ s ∨ (m ^^^ g) ∈ s
+  | n + 1, s => buildableBin m g n s ∨
+      ∃ a b, (a ∈ s ∨ m ^^^ a ∈ s) ∧ (b ∈ s ∨ m ^^^ b ∈ s) ∧
+        ∃ d : Bool, buildableBin m g n (insert (binWord d a b) s)
+
+theorem supplyPoolBin {m g : Word} {n : Nat} {s q : Finset Word}
+    (sub : ∀ w ∈ s, w ∈ q ∨ m ^^^ w ∈ q) (h : buildableBin m g n s) : buildableBin m g n q := by
+  induction n generalizing s q with
+  | zero =>
+    rcases h with h1 | h1
+    · exact sub g h1
+    · rcases sub (m ^^^ g) h1 with h2 | h2
+      · exact Or.inr h2
+      · rw [xor_cancel_left] at h2; exact Or.inl h2
+  | succ n ih =>
+    have subPair {x : Word} (hx : x ∈ s ∨ m ^^^ x ∈ s) : x ∈ q ∨ m ^^^ x ∈ q := by
+      rcases hx with h1 | h1
+      · exact sub x h1
+      · rcases sub (m ^^^ x) h1 with h2 | h2
+        · exact Or.inr h2
+        · rw [xor_cancel_left] at h2; exact Or.inl h2
+    rcases h with h | ⟨a, b, ha, hb, d, h⟩
+    · exact Or.inl (ih sub h)
+    · refine Or.inr ⟨a, b, subPair ha, subPair hb, d, ih ?_ h⟩
+      intro w hw
+      rcases Finset.mem_insert.mp hw with rfl | hw
+      · exact Or.inl (Finset.mem_insert_self _ _)
+      · rcases sub w hw with hq | hq
+        · exact Or.inl (Finset.mem_insert_of_mem hq)
+        · exact Or.inr (Finset.mem_insert_of_mem hq)
+
+theorem buildableBinWords {mask goal n : Nat} {pool : Finset Word} {bank : List Word}
+    (h : buildableBin mask goal n pool) (supply : ∀ w ∈ pool, AvBin mask bank w) :
+    ∃ values, values.length ≤ n ∧ WordBuildsBin mask bank values ∧
+      AvBin mask (values ++ bank) goal := by
+  induction n generalizing pool bank with
+  | zero =>
+    refine ⟨[], Nat.le_refl _, trivial, ?_⟩
+    rcases h with h1 | h1
+    · exact supply goal h1
+    · simpa [xor_cancel_left] using avBin_not (supply _ h1)
+  | succ n ih =>
+    have supPair {w : Word} (hw : w ∈ pool ∨ mask ^^^ w ∈ pool) : AvBin mask bank w := by
+      rcases hw with h1 | h1
+      · exact supply w h1
+      · simpa [xor_cancel_left] using avBin_not (supply _ h1)
+    rcases h with h | ⟨a, b, ha, hb, d, h⟩
+    · obtain ⟨values, cap, build, hit⟩ := ih h supply
+      exact ⟨values, by omega, build, hit⟩
+    · let w := binWord d a b
+      have g : GateBin mask bank w :=
+        ⟨a, b, supPair ha, supPair hb, by cases d <;> simp [w, binWord]⟩
+      have growing : ∀ v ∈ insert w pool, AvBin mask (w :: bank) v := by
+        intro v hv
+        rcases Finset.mem_insert.mp hv with rfl | hv
+        · exact Or.inr (Or.inr (Or.inl List.mem_cons_self))
+        · exact avBin_weaken (fun _ hh => Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ hh)))) (supply _ hv)
+      obtain ⟨values, budget, build, hit⟩ := ih h growing
+      refine ⟨w :: values, by simp only [List.length_cons]; omega, ⟨g, build⟩, ?_⟩
+      exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (by
+        simp only [List.mem_append, List.mem_cons] at hx ⊢; tauto)))) hit
+
+theorem cofBinOp4 {mask m : Word} (sub : mask &&& m = m) {op : Nat} (hop : op < 4) (a b : Word) :
+    binOp4 mask op a b &&& m = binOp4 m op (a &&& m) (b &&& m) := by
+  have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+  rcases hcase with rfl | rfl | rfl | rfl
+  · exact cofBinary m a b false
+  · exact cofBinary m a b true
+  · change (a &&& (mask ^^^ b)) &&& m = (a &&& m) &&& (m ^^^ (b &&& m))
+    rw [← cofNot sub b]; exact cofBinary m a (mask ^^^ b) false
+  · change ((mask ^^^ a) &&& b) &&& m = (m ^^^ (a &&& m)) &&& (b &&& m)
+    rw [← cofNot sub a]; exact cofBinary m (mask ^^^ a) b false
+
+theorem flNorm {mask m : Word} (sub : mask &&& m = m) (a : Word) :
+    maskedFlat m (normWord mask a) ↔ maskedFlat m a := by
+  rcases normWord_eq_or mask a with h | h
+  · rw [h]
+  · rw [h]; exact flNot sub a
+
+theorem flBothOp4 {mask m : Word} (sub : mask &&& m = m) {op : Nat} (hop : op < 4) {a b : Word}
+    (ha : maskedFlat m a) (hb : maskedFlat m b) : maskedFlat m (normBinOp4 mask op a b) := by
+  rw [normBinOp4, flNorm sub]
+  unfold maskedFlat at *
+  rw [cofBinOp4 sub hop]
+  have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+  rcases hcase with rfl | rfl | rfl | rfl <;>
+    rcases ha with ha | ha <;> rcases hb with hb | hb <;>
+    simp [binOp4, ha, hb]
+
+theorem simpleBinOp4 {mask m : Word} (sub : mask &&& m = m) {op : Nat} (hop : op < 4) {a b : Word}
+    (h : maskedFlat m a ∨ maskedFlat m b) :
+    binOp4 mask op a b &&& m = 0 ∨ binOp4 mask op a b &&& m = m ∨
+    binOp4 mask op a b &&& m = a &&& m ∨ binOp4 mask op a b &&& m = m ^^^ (a &&& m) ∨
+    binOp4 mask op a b &&& m = b &&& m ∨ binOp4 mask op a b &&& m = m ^^^ (b &&& m) := by
+  rw [cofBinOp4 sub hop]
+  have top1 (x : Word) : m &&& (x &&& m) = x &&& m := by
+    rw [Nat.land_comm x m, ← Nat.land_assoc]; simp
+  have top2 (x : Word) : m ||| (x &&& m) = m := by rw [Nat.lor_comm]; exact masked_or_mask (restrictWord m x)
+  have top3 (x : Word) : (m ^^^ (x &&& m)) &&& m = m ^^^ (x &&& m) :=
+    masked_xor (restrictWord m x)
+  have right1 (x : Word) : (x &&& m) &&& m = x &&& m := restrictWord m x
+  have right2 (x : Word) : (x &&& m) ||| m = m := by rw [Nat.lor_comm, top2]
+  have right3 (x : Word) : m &&& (m ^^^ (x &&& m)) = m ^^^ (x &&& m) := by
+    rw [Nat.land_comm]; exact top3 x
+  have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+  rcases hcase with rfl | rfl | rfl | rfl <;> rcases h with (ha | ha) | (hb | hb) <;>
+    simp [binOp4, *, top1, top2, top3, right1, right2, right3]
+
+theorem maskedBuildBin {mask goal : Word} {k : Nat} {s : Finset Word}
+    (run : LiveBin mask goal k s) (m : Word) (submask : mask &&& m = m)
+    (properGoal : ¬ maskedFlat m goal) :
+    ∃ n, n + (flatSet m s).card ≤ k ∧ buildableBin m (goal &&& m) n (projectedStock m s) := by
+  induction run using LiveBin.ind with
+  | stop =>
+    refine ⟨0, ?_, ?_⟩
+    · have pgn : ¬ maskedFlat m (normWord mask goal) := by rwa [flNorm submask]
+      simp only [flatSet, Finset.filter_singleton, pgn, ite_false, Finset.card_empty,
+        Nat.add_zero, Nat.le_refl]
+    · rcases normWord_eq_or mask goal with h | h
+      · left; simp [projectedStock, visibleWords, h]
+      · right; rw [← cofNot submask goal, ← h]; simp [projectedStock, visibleWords]
+  | @step k u a b op hop pa pb ab na nb fresh tail ih =>
+    let v := normBinOp4 mask op a b
+    obtain ⟨n, cap, built⟩ := ih
+    have nn : v ∉ u := fun h => fresh (Finset.mem_insert_of_mem (Finset.mem_insert_of_mem h))
+    change n + (flatSet m (insert v u)).card ≤ k at cap
+    rw [flIns nn] at cap
+    have ca := flLe m a (insert b u)
+    have cb := flLe m b u
+    have hv_rel : v &&& m = binOp4 mask op a b &&& m ∨
+        v &&& m = m ^^^ (binOp4 mask op a b &&& m) := by
+      rcases normWord_eq_or mask (binOp4 mask op a b) with h | h
+      · left; simp [v, normBinOp4, h]
+      · right; simp [v, normBinOp4, h, cofNot submask]
+    by_cases simple : maskedFlat m a ∨ maskedFlat m b
+    · have budget : n + (flatSet m (insert a (insert b u))).card ≤ k + 1 := by
+        by_cases fa : maskedFlat m a <;> by_cases fb : maskedFlat m b <;>
+          simp only [fa, fb, ite_true, ite_false] at ca cb simple
+        all_goals first | have vf : maskedFlat m v := flBothOp4 submask hop fa fb; simp only [vf, ite_true] at cap; omega | omega | tauto
+      refine ⟨n, budget, supplyPoolBin ?_ built⟩
+      intro w hw
+      simp only [projectedStock, prIns, Finset.mem_insert] at hw ⊢
+      rcases hw with rfl | rfl | rfl | h
+      · exact Or.inl (Or.inl rfl)
+      · exact Or.inl (Or.inr (Or.inl rfl))
+      · have sc := simpleBinOp4 submask hop simple
+        rcases hv_rel with e | e <;> rw [e]
+        · rcases sc with c | c | c | c | c | c <;> rw [c]
+          · exact Or.inl (Or.inl rfl)
+          · exact Or.inl (Or.inr (Or.inl rfl))
+          · exact Or.inl (Or.inr (Or.inr (Or.inl rfl)))
+          · exact Or.inr (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inl rfl)))
+          · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+          · exact Or.inr (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+        · rcases sc with c | c | c | c | c | c <;> rw [c]
+          · exact Or.inl (Or.inr (Or.inl (Nat.xor_zero m)))
+          · exact Or.inl (Or.inl (Nat.xor_self m))
+          · exact Or.inr (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inl rfl)))
+          · exact Or.inl (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inl rfl)))
+          · exact Or.inr (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+          · exact Or.inl (by rw [xor_cancel_left]; exact Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+      · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr h))))
+    · have fa : ¬maskedFlat m a := fun h => simple (Or.inl h)
+      have fb : ¬maskedFlat m b := fun h => simple (Or.inr h)
+      simp only [fa, fb, ite_false] at ca cb
+      have ha_in : a &&& m ∈ projectedStock m (insert a (insert b u)) := by simp [projectedStock, prIns]
+      have hb_in : b &&& m ∈ projectedStock m (insert a (insert b u)) := by simp [projectedStock, prIns]
+      have hna_in : m ^^^ (m ^^^ (a &&& m)) ∈ projectedStock m (insert a (insert b u)) := by
+        rwa [xor_cancel_left]
+      have hnb_in : m ^^^ (m ^^^ (b &&& m)) ∈ projectedStock m (insert a (insert b u)) := by
+        rwa [xor_cancel_left]
+      have mkStep {a' b' : Word} {d : Bool}
+          (ha' : a' ∈ projectedStock m (insert a (insert b u)) ∨ m ^^^ a' ∈ projectedStock m (insert a (insert b u)))
+          (hb' : b' ∈ projectedStock m (insert a (insert b u)) ∨ m ^^^ b' ∈ projectedStock m (insert a (insert b u)))
+          (heq : binOp4 mask op a b &&& m = binWord d a' b') :
+          ∃ n', n' + (flatSet m (insert a (insert b u))).card ≤ k + 1 ∧
+            buildableBin m (goal &&& m) n' (projectedStock m (insert a (insert b u))) := by
+        refine ⟨n + 1, by omega, Or.inr ⟨a', b', ha', hb', d, supplyPoolBin ?_ built⟩⟩
+        intro w hw
+        simp only [projectedStock, prIns, Finset.mem_insert] at hw ⊢
+        rcases hw with rfl | rfl | rfl | h
+        · exact Or.inl (Or.inr (Or.inl rfl))
+        · exact Or.inl (Or.inr (Or.inr (Or.inl rfl)))
+        · rcases hv_rel with e | e
+          · exact Or.inl (Or.inl (e.trans heq))
+          · exact Or.inr (by rw [e, xor_cancel_left]; exact Or.inl heq)
+        · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr h)))))
+      have hcase : op = 0 ∨ op = 1 ∨ op = 2 ∨ op = 3 := by omega
+      rcases hcase with rfl | rfl | rfl | rfl
+      · exact mkStep (d := false) (Or.inl ha_in) (Or.inl hb_in) (cofBinOp4 (op := 0) submask (by decide) a b)
+      · exact mkStep (d := true) (Or.inl ha_in) (Or.inl hb_in) (cofBinOp4 (op := 1) submask (by decide) a b)
+      · exact mkStep (d := false) (Or.inl ha_in) (Or.inr hnb_in) (cofBinOp4 (op := 2) submask (by decide) a b)
+      · exact mkStep (d := false) (Or.inr hna_in) (Or.inl hb_in) (cofBinOp4 (op := 3) submask (by decide) a b)
+
+def availableBinB (mask : Word) (bank : List Word) (w : Word) : Bool :=
+  w == 0 || w == mask || bank.contains w || bank.contains (mask ^^^ w)
+
+theorem availableBinB_spec {mask : Word} {bank : List Word} {v : Word} :
+    availableBinB mask bank v = true ↔ AvBin mask bank v := by
+  simp [availableBinB, AvBin, or_assoc]
+
+def stockWordBin (mask : Word) (stock needed : List Word) (word : Word) : List Word :=
+  let v := normWord mask (word &&& mask)
+  if availableBinB mask stock v || needed.contains v then needed else v :: needed
+
+def recipeStartBin (mask : Word) (stock words : List Word) : List Word :=
+  (List.rec (motive := fun _ => List Word → List Word) id
+    (fun word _ next seen => next (stockWordBin mask stock seen word)) words) []
+
+def recipeClosureBin (mask : Word) (stock : List Word) (history : List (Word × Word × Word))
+    (start : List Word) : List Word :=
+  List.rec (motive := fun _ => List Word → List Word) id
+    (fun (out, a, b) _ next seen =>
+      next (if seen.contains (normWord mask (out &&& mask)) then
+        stockWordBin mask stock (stockWordBin mask stock seen a) b else seen))
+    history start
+
+def recipeGateBin (mask : Word) (bank : List Word) (w a b : Word) : Bool :=
+  availableBinB mask bank a && availableBinB mask bank b &&
+    (w == normWord mask (a &&& b) || w == normWord mask (a ||| b) ||
+     w == normWord mask (a &&& (mask ^^^ b)) || w == normWord mask ((mask ^^^ a) &&& b))
+
+theorem recipeGateBin_spec {mask : Word} {bank : List Word} {v a b : Word}
+    (ma : Masked mask a) (mb : Masked mask b)
+    (h : recipeGateBin mask bank v a b = true) : GateBin mask bank v := by
+  simp only [recipeGateBin, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, availableBinB_spec] at h
+  obtain ⟨⟨ha, hb⟩, eq⟩ := h
+  rcases eq with ((rfl | rfl) | rfl) | rfl
+  · exact gateBin_normBinOp4 (op := 0) (by decide) ma mb ha hb
+  · exact gateBin_normBinOp4 (op := 1) (by decide) ma mb ha hb
+  · exact gateBin_normBinOp4 (op := 2) (by decide) ma mb ha hb
+  · exact gateBin_normBinOp4 (op := 3) (by decide) ma mb ha hb
+
+def replayRecipesBin (mask : Word) (needed : List Word) (recipes : List (Word × Word × Word))
+    (bank : List Word) : List Word :=
+  List.rec (motive := fun _ => List Word → List Word) (fun _ => [])
+    (fun (w, a, b) _ next bank =>
+      let v := normWord mask (w &&& mask)
+      if needed.contains v && !availableBinB mask bank v &&
+          recipeGateBin mask bank v (a &&& mask) (b &&& mask) then
+        v :: next (v :: bank)
+      else next bank) recipes bank
+
+theorem replayRecipesBinBuilds (mask : Word) (needed : List Word) (recipes : List (Word × Word × Word))
+    (bank : List Word) : WordBuildsBin mask bank (replayRecipesBin mask needed recipes bank) := by
+  induction recipes generalizing bank with
+  | nil => trivial
+  | cons recipe recipes ih =>
+    obtain ⟨w, a, b⟩ := recipe
+    change WordBuildsBin mask bank
+      (if needed.contains (normWord mask (w &&& mask)) && !availableBinB mask bank (normWord mask (w &&& mask)) &&
+          recipeGateBin mask bank (normWord mask (w &&& mask)) (a &&& mask) (b &&& mask) then
+        normWord mask (w &&& mask) :: replayRecipesBin mask needed recipes (normWord mask (w &&& mask) :: bank)
+      else replayRecipesBin mask needed recipes bank)
+    split
+    · rename_i yes
+      exact ⟨recipeGateBin_spec (restrictWord mask a) (restrictWord mask b) (Bool.and_eq_true_iff.mp yes).2, ih _⟩
+    · exact ih _
+
+def dagBoundClosesBin (target : Word) (state : RowState) (bound : Bound) : Bool :=
+  let (mask, stock, lower, goal) := bound
+  let (fuel, ws, history) := state
+  (target &&& mask) == goal && goal != 0 && goal != mask &&
+    dagForceWord (fuel - flatCount mask ws) (fun remaining =>
+      if Nat.blt remaining lower then
+        dagForceWords (recipeStartBin mask stock ws) (fun start =>
+          if Nat.blt (start.length + remaining) lower then
+            dagForceWords (recipeClosureBin mask stock history start) (fun needed =>
+              if Nat.blt (needed.length + remaining) lower then
+                dagForceWords (replayRecipesBin mask needed history.reverse stock) (fun replay =>
+                  decide (replay.length + remaining < lower) &&
+                    ws.all (fun w => availableBinB mask (replay ++ stock) (w &&& mask)))
+              else false)
+          else false)
+      else false)
+
+def KnownBin (bounds : List Bound) : Prop :=
+  ∀ bound ∈ bounds, BinLower bound.1 bound.2.1 bound.2.2.2 bound.2.2.1
+
+def BinViable (mask target : Word) (state : RowState) : Prop :=
+  state.2.1.Nodup ∧ ∃ k, k ≤ state.1 ∧ LiveBin mask target k state.2.1.toFinset
+
+theorem boundClosesBinSound {mask target : Word} {state : RowState} {bound : Bound}
+    (known : BinLower bound.1 bound.2.1 bound.2.2.2 bound.2.2.1)
+    (submask : mask &&& bound.1 = bound.1)
+    (viable : BinViable mask target state) :
+    dagBoundClosesBin target state bound = false := by
+  obtain ⟨fuel, ws, history⟩ := state
+  obtain ⟨cut, stock, minimum, goal⟩ := bound
+  obtain ⟨nd, k, steps, live⟩ := viable
+  change k ≤ fuel at steps
+  change LiveBin mask target k ws.toFinset at live
+  apply Bool.eq_false_iff.mpr
+  intro hc
+  let needed := recipeClosureBin cut stock history (recipeStartBin cut stock ws)
+  let replay := replayRecipesBin cut needed history.reverse stock
+  simp only [dagBoundClosesBin, dagForceWordEq, dagForceWordsEq, Nat.blt_eq,
+    Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+  obtain ⟨⟨⟨goalEq, nonzero⟩, nonflat⟩, scan⟩ := hc
+  split at scan <;> try contradiction
+  split at scan <;> try contradiction
+  split at scan <;> try contradiction
+  rcases Bool.and_eq_true_iff.mp scan with ⟨length, sources⟩
+  simp only [decide_eq_true_eq] at length
+  have hlen : replay.length + (fuel - flatCount cut ws) < minimum := length
+  have pn : ¬maskedFlat cut target := by simpa [maskedFlat, goalEq] using And.intro nonzero nonflat
+  obtain ⟨n, hn, build⟩ := maskedBuildBin live cut submask pn
+  rw [← flatCountCard cut nd] at hn
+  change n + flatCount cut ws ≤ k at hn
+  have supply : ∀ w ∈ projectedStock cut ws.toFinset, AvBin cut (replay ++ stock) w := by
+    intro w hw
+    simp only [projectedStock, visibleWords, Finset.mem_insert, Finset.mem_image,
+      List.mem_toFinset] at hw
+    rcases hw with rfl | rfl | ⟨v, hv, rfl⟩
+    · exact Or.inl rfl
+    · exact Or.inr (Or.inl rfl)
+    · exact availableBinB_spec.mp (List.all_eq_true.mp sources v hv)
+  obtain ⟨ys, hy, built, avail⟩ := buildableBinWords build supply
+  have both := buildsBin_append (replayRecipesBinBuilds cut needed history.reverse stock) built
+  have hit : AvBin cut ((replay ++ ys) ++ stock) goal := by
+    rw [← goalEq]
+    exact avBin_weaken (fun v hv => Or.inr (Or.inr (Or.inl (by
+      simpa [List.mem_append, or_assoc, or_left_comm, or_comm] using hv)))) avail
+  have enough := known (replay ++ ys) both hit
+  simp only [List.length_append] at enough
+  omega
+
+theorem buildsBinMap {m n : Word} (f : Word → Word)
+    (zero : f 0 = 0) (ones : f m = n)
+    (invert : ∀ a, f (m ^^^ a) = n ^^^ f a)
+    (meet : ∀ a b, f (a &&& b) = f a &&& f b)
+    (join : ∀ a b, f (a ||| b) = f a ||| f b)
+    {roots bank : List Word}
+    (supply : ∀ v ∈ roots, AvBin n bank (f v))
+    {values : List Word} (h : WordBuildsBin m roots values) :
+    WordBuildsBin n bank (values.map f) := by
+  have av {bank roots : List Word} {v : Word}
+      (src : ∀ v ∈ roots, AvBin n bank (f v))
+      (h : AvBin m roots v) : AvBin n bank (f v) := by
+    rcases h with rfl | rfl | hv | hv
+    · exact Or.inl zero
+    · exact Or.inr (Or.inl ones)
+    · exact src _ hv
+    · have h1 := src _ hv; rw [invert] at h1; simpa [xor_cancel_left] using avBin_not h1
+  induction values generalizing roots bank with
+  | nil => trivial
+  | cons v vs ih =>
+    refine ⟨?_, ih ?_ h.2⟩
+    · rcases h.1 with ⟨a, b, ha, hb, eq | eq⟩
+      · exact ⟨f a, f b, av supply ha, av supply hb, Or.inl (eq ▸ meet a b)⟩
+      · exact ⟨f a, f b, av supply ha, av supply hb, Or.inr (eq ▸ join a b)⟩
+    · intro w hw
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact Or.inr (Or.inr (Or.inl List.mem_cons_self))
+      · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ hx)))) (supply _ hw)
+
+theorem lowerBinMap {m n : Word} (f : Word → Word)
+    (zero : f 0 = 0) (ones : f m = n)
+    (invert : ∀ a, f (m ^^^ a) = n ^^^ f a)
+    (meet : ∀ a b, f (a &&& b) = f a &&& f b)
+    (join : ∀ a b, f (a ||| b) = f a ||| f b)
+    {roots bank : List Word} {goal : Word} {minimum : Nat}
+    (supply : ∀ v ∈ roots, AvBin n bank (f v))
+    (bound : BinLower n bank (f goal) minimum) :
+    BinLower m roots goal minimum := by
+  intro values build hit
+  suffices AvBin n (values.map f ++ bank) (f goal) by
+    simpa using bound (values.map f) (buildsBinMap f zero ones invert meet join supply build) this
+  rcases hit with rfl | rfl | mem | mem
+  · exact Or.inl zero
+  · exact Or.inr (Or.inl ones)
+  · rcases List.mem_append.mp mem with hv | hr
+    · exact Or.inr (Or.inr (Or.inl (List.mem_append_left _ (List.mem_map_of_mem hv))))
+    · exact avBin_weaken (fun w hw => Or.inr (Or.inr (Or.inl (List.mem_append_right _ hw)))) (supply _ hr)
+  · rcases List.mem_append.mp mem with hv | hr
+    · have h1 : f (m ^^^ goal) ∈ values.map f ++ bank := List.mem_append_left _ (List.mem_map_of_mem hv)
+      rw [invert] at h1
+      exact Or.inr (Or.inr (Or.inr h1))
+    · have h1 := supply _ hr
+      rw [invert] at h1
+      exact avBin_weaken (fun w hw => Or.inr (Or.inr (Or.inl (List.mem_append_right _ hw))))
+        (by simpa [xor_cancel_left] using avBin_not h1)
+
+theorem suppliesBinOfCheck {oldMask : Word} {old new : List Word} {rename : Word → Word}
+    (h : new.all (fun w => availableBinB oldMask old (rename w)) = true) :
+    ∀ w ∈ new, AvBin oldMask old (rename w) := by
+  intro w hw
+  exact availableBinB_spec.mp (List.all_eq_true.mp h w hw)
+
+def dagShiftCheckBin (width mask goal oldMask oldGoal : Word) (stock old : List Word) (move : WordMove) : Bool :=
+  Nat.beq (mask &&& fullMask width) mask && dagShiftUnique mask move width 0 &&
+    Nat.beq (dagShift mask move mask) oldMask && Nat.beq (dagShift mask move goal) oldGoal &&
+    stock.all (fun w => availableBinB oldMask old (dagShift mask move w))
+
+theorem dagShiftLowerBin {width mask goal oldMask oldGoal : Word} {stock old : List Word} {min : Nat}
+    (move : WordMove) (origin : BinLower oldMask old oldGoal min)
+    (ok : dagShiftCheckBin width mask goal oldMask oldGoal stock old move = true) :
+    BinLower mask stock goal min := by
+  simp only [dagShiftCheckBin, Bool.and_eq_true, Nat.beq_eq] at ok
+  obtain ⟨⟨⟨⟨bounded, unique⟩, masks⟩, goals⟩, supply⟩ := ok
+  obtain ⟨andG, orG, xorG⟩ := dagShiftGates bounded unique
+  have zero : dagShift mask move 0 = 0 := by
+    apply Nat.eq_of_testBit_eq; intro i
+    apply Bool.eq_iff_iff.mpr; rw [dagShiftLinear]; simp
+  apply lowerBinMap (dagShift mask move) zero masks (fun w => by rw [xorG, masks]) andG orG (suppliesBinOfCheck supply)
+  rwa [goals]
+
+
+def gateTokenBin (a b op keep : Nat) : Nat := ((a * 64 + b) * 4 + op) * 4 + keep
+
+theorem gateTokenBinFields {a b op keep : Nat} (hb : b < 64) (ho : op < 4) (hk : keep < 4) :
+    gateTokenBin a b op keep % 4 = keep ∧
+    gateTokenBin a b op keep / 4 % 4 = op ∧
+    gateTokenBin a b op keep / (4 * 4 * 64) = a ∧
+    gateTokenBin a b op keep / (4 * 4) % 64 = b := by
+  unfold gateTokenBin; omega
+
+def childStateBin (mask token : Nat) (state : RowState) : Option RowState :=
+  let (fuel, ws, history) := state
+  let keep := token % 4
+  let op := (token / 4) % 4
+  let a := token / (4 * 4 * 64)
+  let b := (token / (4 * 4)) % 64
+  if fuel == 0 || b ≥ ws.length || a ≥ b then none
+  else
+    let x := ws.getD a 0
+    let y := ws.getD b 0
+    let w := normBinOp4 mask op x y
+    if w == 0 || w == mask || ws.contains w then none
+    else
+      let rest := if keep.testBit 0 then ws else ws.erase x
+      let rest := if keep.testBit 1 then rest else rest.erase y
+      some (fuel - 1, insertWord w rest, (w, x, y) :: history)
+
+def HasChildBin (mask : Nat) (state child : RowState) : Prop :=
+  ∃ a b op keep, a < state.2.1.length ∧ a < b ∧ b < state.2.1.length ∧ op < 4 ∧ keep < 4 ∧
+    childStateBin mask (gateTokenBin a b op keep) state = some child
+
+theorem binaryChildBin {mask fuel a b op : Nat} {ws : List Word}
+    {history : List (Word × Word × Word)} {x y : Word} {keep : Nat}
+    (hop : op < 4) (hab : a < b) (hb : b < ws.length) (hb64 : b < 64)
+    (hf : fuel ≠ 0) (hk : keep < 4)
+    (hx : ws.getD a 0 = x) (hy : ws.getD b 0 = y)
+    (p : properWord mask (normBinOp4 mask op x y)) (fresh : normBinOp4 mask op x y ∉ ws) :
+    childStateBin mask (gateTokenBin a b op keep) (fuel, ws, history) =
+      some (fuel - 1, insertWord (normBinOp4 mask op x y)
+        (keepWord (keep.testBit 1) y (keepWord (keep.testBit 0) x ws)),
+        (normBinOp4 mask op x y, x, y) :: history) := by
+  obtain ⟨ke, ope, aa, bb⟩ := gateTokenBinFields (a := a) hb64 hop hk
+  simp only [childStateBin, ke, ope, aa, bb, hx, hy]
+  simp_all [Nat.not_le_of_lt hab, Nat.not_le_of_lt hb, keepWord, properWord]
+
+theorem stepProgressBin {mask fuel k op : Nat} {x y target : Word} {U : Finset Word}
+    {ws : List Word} {history : List (Word × Word × Word)}
+    (nd : ws.Nodup) (wide : ws.length ≤ 64) (hk : k + 1 ≤ fuel) (hop : op < 4)
+    (he : ws.toFinset = insert x (insert y U)) (xy : x ≠ y)
+    (ordered : ws.idxOf x < ws.idxOf y) (fresh : normBinOp4 mask op x y ∉ insert x (insert y U))
+    (tail : LiveBin mask target k (insert (normBinOp4 mask op x y) U)) :
+    ∃ child, HasChildBin mask (fuel, ws, history) child ∧ BinViable mask target child := by
+  let a := ws.idxOf x
+  let b := ws.idxOf y
+  have xm : x ∈ ws := by rw [← List.mem_toFinset, he]; simp
+  have ym : y ∈ ws := by rw [← List.mem_toFinset, he]; simp
+  have ha : a < ws.length := List.idxOf_lt_length_iff.mpr xm
+  have hb : b < ws.length := List.idxOf_lt_length_iff.mpr ym
+  have hab : a < b := ordered
+  have hx : ws.getD a 0 = x := getWord xm
+  have hy : ws.getD b 0 = y := getWord ym
+  let v := normBinOp4 mask op x y
+  have p := (liveBinProps tail v (Finset.mem_insert_self _ _)).1
+  let saveX := decide (x ∈ U)
+  let saveY := decide (y ∈ U)
+  let keep := (if saveX then 1 else 0) + (if saveY then 2 else 0)
+  have fields : keep < 4 ∧ keep.testBit 0 = saveX ∧ keep.testBit 1 = saveY := by
+    unfold keep; cases saveX <;> cases saveY <;> decide
+  obtain ⟨keepLt, bx, by'⟩ := fields
+  have fn : v ∉ ws := by simpa [← List.mem_toFinset, he] using fresh
+  let rest := keepWord saveY y (keepWord saveX x ws)
+  let child : RowState := (fuel - 1, insertWord v rest, (v, x, y) :: history)
+  refine ⟨child, ⟨a, b, op, keep, ha, hab, hb, hop, keepLt, ?_⟩, ?_⟩
+  · have eq := binaryChildBin (fuel := fuel) (history := history) hop hab hb (by omega) (by omega) keepLt hx hy p fn
+    rw [bx, by'] at eq
+    exact eq
+  · refine ⟨insertWordNodup (keepNodup (keepNodup nd saveX x) saveY y)
+      (fun h => fn (keepSubset saveX x ws _ (keepSubset saveY y _ _ h))), k, by change k ≤ fuel - 1; omega, ?_⟩
+    change LiveBin mask target k (insertWord v rest).toFinset
+    rw [insertWordSet, keepPairSet nd xy he]
+    exact tail
+
+theorem wordProgressBin {mask target : Word} {state : RowState}
+    (width : state.2.1.length ≤ 64) (h : BinViable mask target state) :
+    normWord mask target ∈ state.2.1 ∨ ∃ child, HasChildBin mask state child ∧ BinViable mask target child := by
+  obtain ⟨fuel, ws, history⟩ := state
+  obtain ⟨nd, k, cap, live⟩ := h
+  cases k with
+  | zero =>
+    obtain ⟨eq, _⟩ := live
+    left
+    change ws.toFinset = {normWord mask target} at eq
+    rw [← List.mem_toFinset, eq]; simp
+  | succ k =>
+    right
+    obtain ⟨U, x, y, op, hop, eq, px, py, xy, nx, ny, fresh, tail⟩ := live
+    have xm : x ∈ ws := by rw [← List.mem_toFinset, eq]; simp
+    have ym : y ∈ ws := by rw [← List.mem_toFinset, eq]; simp
+    have diff : ws.idxOf x ≠ ws.idxOf y := by
+      intro same; apply xy; rw [← getWord xm, same, getWord ym]
+    by_cases hord : ws.idxOf x < ws.idxOf y
+    · exact stepProgressBin nd width cap hop eq xy hord fresh tail
+    · have eq' : ws.toFinset = insert y (insert x U) := by rw [eq, Finset.insert_comm]
+      have fresh' : normBinOp4 mask (swapOp4 op) y x ∉ insert y (insert x U) := by
+        rw [normBinOp4_swap mask hop, Finset.insert_comm]; exact fresh
+      have tail' : LiveBin mask target k (insert (normBinOp4 mask (swapOp4 op) y x) U) := by
+        rw [normBinOp4_swap mask hop]; exact tail
+      exact stepProgressBin nd width cap (swapOp4_lt hop) eq' xy.symm (by omega) fresh' tail'
+
+theorem hcsGateWordMono {rows : Nat} (bank : List (BitVec rows))
+    (g : PEqualNP.CircuitLowerBounds.Gate)
+    (hop : g.op = PEqualNP.CircuitLowerBounds.GateOp.and ∨ g.op = PEqualNP.CircuitLowerBounds.GateOp.or)
+    (hlen : g.inputs.length ≤ 2) :
+    GateWordMono (fullMask rows) (bank.map BitVec.toNat) (hcsGateVal bank g).toNat := by
+  obtain ⟨op, ins⟩ := g
+  have zeroAv : AvailableWord (fullMask rows) (bank.map BitVec.toNat) 0 := Or.inl rfl
+  have maskAv : AvailableWord (fullMask rows) (bank.map BitVec.toNat) (fullMask rows) := Or.inr (Or.inl rfl)
+  rcases hop with rfl | rfl
+  · cases ins with
+    | nil => exact gateMonoOfAvailable (by simpa [hcsGateVal, fullMask] using maskAv)
+    | cons a t =>
+      cases t with
+      | nil => exact gateMonoOfAvailable (by simpa [hcsGateVal] using toNatAvailable bank a)
+      | cons b t =>
+        cases t with
+        | nil =>
+          exact ⟨_, _, toNatAvailable bank a, toNatAvailable bank b,
+            Or.inl (by simp [hcsGateVal, BitVec.toNat_and])⟩
+        | cons c t => simp at hlen
+  · cases ins with
+    | nil => exact gateMonoOfAvailable (by simpa [hcsGateVal] using zeroAv)
+    | cons a t =>
+      cases t with
+      | nil => exact gateMonoOfAvailable (by simpa [hcsGateVal] using toNatAvailable bank a)
+      | cons b t =>
+        cases t with
+        | nil =>
+          exact ⟨_, _, toNatAvailable bank a, toNatAvailable bank b,
+            Or.inr (by simp [hcsGateVal, BitVec.toNat_or])⟩
+        | cons c t => simp at hlen
+
+def isNotOp : PEqualNP.CircuitLowerBounds.GateOp → Bool
+  | PEqualNP.CircuitLowerBounds.GateOp.not => true
+  | _ => false
+
+def countNonNot : List PEqualNP.CircuitLowerBounds.Gate → Nat
+  | [] => 0
+  | g :: rest => (if isNotOp g.op then 0 else 1) + countNonNot rest
+
+theorem countNonNot_le_sub {gs : List PEqualNP.CircuitLowerBounds.Gate}
+    (h : ∃ g ∈ gs, g.op = PEqualNP.CircuitLowerBounds.GateOp.not) :
+    countNonNot gs + 1 ≤ gs.length := by
+  induction gs with
+  | nil => obtain ⟨_, hm, _⟩ := h; simp at hm
+  | cons g gs ih =>
+    have hle : ∀ l, countNonNot l ≤ l.length := by
+      intro l; induction l with
+      | nil => simp [countNonNot]
+      | cons x xs ihx => simp only [countNonNot, List.length_cons]; cases isNotOp x.op <;> simp <;> omega
+    obtain ⟨g', hm, hop⟩ := h
+    rcases List.mem_cons.mp hm with rfl | hm
+    · simp only [countNonNot, hop, isNotOp, ite_true, Nat.zero_add, List.length_cons]
+      have := hle gs; omega
+    · have := ih ⟨g', hm, hop⟩
+      simp only [countNonNot, List.length_cons]
+      cases isNotOp g.op <;> simp <;> omega
+
+theorem hcsBuildsBin {rows : Nat} (raw : List (BitVec rows)) (bank : List Word)
+    (gs : List PEqualNP.CircuitLowerBounds.Gate)
+    (sub0 : ∀ v ∈ raw, AvBin (fullMask rows) bank v.toNat)
+    (hfan : ∀ g ∈ gs, g.op ∈ ({PEqualNP.CircuitLowerBounds.GateOp.and,
+      PEqualNP.CircuitLowerBounds.GateOp.or,
+      PEqualNP.CircuitLowerBounds.GateOp.not} : Set PEqualNP.CircuitLowerBounds.GateOp) ∧
+      g.inputs.length ≤ 2) :
+    ∃ vs, vs.length ≤ countNonNot gs ∧ WordBuildsBin (fullMask rows) bank vs ∧
+      ∀ v ∈ gs.foldl hcsStep raw, AvBin (fullMask rows) (vs ++ bank) v.toNat := by
+  induction gs generalizing raw bank with
+  | nil => exact ⟨[], Nat.le_refl _, trivial, fun v hv => sub0 v hv⟩
+  | cons g gs ih =>
+    let v := hcsGateVal raw g
+    have hg := hfan g List.mem_cons_self
+    have hop := hg.1
+    simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at hop
+    have avRaw (i : Nat) : AvBin (fullMask rows) bank (raw.getD i 0).toNat := by
+      rw [List.getD_eq_getElem?_getD]
+      cases h : raw[i]? with
+      | none => exact Or.inl rfl
+      | some a => exact sub0 a (List.mem_of_getElem? h)
+    rcases hop with h_and | h_or | h_not
+    · have gm : GateWordMono (fullMask rows) (raw.map BitVec.toNat) v.toNat :=
+        hcsGateWordMono raw g (Or.inl h_and) hg.2
+      have gbin : GateBin (fullMask rows) bank v.toNat := by
+        rcases gm with ⟨a, b, ha, hb, eq⟩
+        exact ⟨a, b, avBin_weaken (fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact sub0 y hy) (avBin_of_av ha),
+          avBin_weaken (fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact sub0 y hy) (avBin_of_av hb), eq⟩
+      have sub1 : ∀ u ∈ hcsStep raw g, AvBin (fullMask rows) (v.toNat :: bank) u.toNat := by
+        intro u hu
+        simp only [hcsStep, List.mem_append, List.mem_singleton] at hu
+        rcases hu with hu | rfl
+        · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ hx)))) (sub0 u hu)
+        · exact Or.inr (Or.inr (Or.inl List.mem_cons_self))
+      obtain ⟨xs, len, built, reach⟩ := ih (hcsStep raw g) (v.toNat :: bank) sub1 (fun g' hg' => hfan g' (List.mem_cons_of_mem _ hg'))
+      refine ⟨v.toNat :: xs, ?_, ⟨gbin, built⟩, fun u hu => ?_⟩
+      · simp only [countNonNot, h_and, isNotOp, Bool.false_eq_true, ite_false, List.length_cons]; omega
+      · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (by
+          simpa [List.mem_append, List.mem_cons, or_assoc, or_left_comm] using hx)))) (reach u hu)
+    · have gm : GateWordMono (fullMask rows) (raw.map BitVec.toNat) v.toNat :=
+        hcsGateWordMono raw g (Or.inr h_or) hg.2
+      have gbin : GateBin (fullMask rows) bank v.toNat := by
+        rcases gm with ⟨a, b, ha, hb, eq⟩
+        exact ⟨a, b, avBin_weaken (fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact sub0 y hy) (avBin_of_av ha),
+          avBin_weaken (fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact sub0 y hy) (avBin_of_av hb), eq⟩
+      have sub1 : ∀ u ∈ hcsStep raw g, AvBin (fullMask rows) (v.toNat :: bank) u.toNat := by
+        intro u hu
+        simp only [hcsStep, List.mem_append, List.mem_singleton] at hu
+        rcases hu with hu | rfl
+        · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ hx)))) (sub0 u hu)
+        · exact Or.inr (Or.inr (Or.inl List.mem_cons_self))
+      obtain ⟨xs, len, built, reach⟩ := ih (hcsStep raw g) (v.toNat :: bank) sub1 (fun g' hg' => hfan g' (List.mem_cons_of_mem _ hg'))
+      refine ⟨v.toNat :: xs, ?_, ⟨gbin, built⟩, fun u hu => ?_⟩
+      · simp only [countNonNot, h_or, isNotOp, Bool.false_eq_true, ite_false, List.length_cons]; omega
+      · exact avBin_weaken (fun x hx => Or.inr (Or.inr (Or.inl (by
+          simpa [List.mem_append, List.mem_cons, or_assoc, or_left_comm] using hx)))) (reach u hu)
+    · have hv : AvBin (fullMask rows) bank v.toNat := by
+        obtain ⟨op, ins⟩ := g
+        simp only at h_not; subst op
+        cases ins with
+        | nil =>
+          have : v.toNat = fullMask rows ^^^ 0 := by simpa [v, hcsGateVal] using notNat (0 : BitVec rows)
+          rw [this]; exact avBin_not (Or.inl rfl)
+        | cons a _ =>
+          have : v.toNat = fullMask rows ^^^ (raw.getD a 0).toNat := by
+            simpa [v, hcsGateVal] using notNat (raw.getD a 0)
+          rw [this]; exact avBin_not (avRaw a)
+      have sub1 : ∀ u ∈ hcsStep raw g, AvBin (fullMask rows) bank u.toNat := by
+        intro u hu
+        simp only [hcsStep, List.mem_append, List.mem_singleton] at hu
+        rcases hu with hu | rfl
+        · exact sub0 u hu
+        · exact hv
+      obtain ⟨xs, len, built, reach⟩ := ih (hcsStep raw g) bank sub1 (fun g' hg' => hfan g' (List.mem_cons_of_mem _ hg'))
+      refine ⟨xs, ?_, built, reach⟩
+      simp only [countNonNot, h_not, isNotOp, ite_true, Nat.zero_add]; exact len
+end Engine
+
 
 -- Shared truth tables and branch certificates for the binary gate lower bound.
 namespace Edge120670.CertificateData
@@ -498,7 +2285,7 @@ def h111 : List Nat := [11248,16,13,13,13,13,13,13,13,13,13,13,16,16,13,13]
 end Edge120670.CertificateData
 open Edge120670.CertificateData
 namespace Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 
 def sepB (m g i j : Nat) (s : RowState) :=
   (m.testBit i == m.testBit j) && (g.testBit i != g.testBit j) &&
@@ -587,7 +2374,7 @@ theorem root_lower {m g fuel : Nat} {raw : List Word} {wits : List Witness}
 end Edge120670.Checker
 
 namespace Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def byPair (m g : Nat) (bs : List Bound) (dest : Nat → RowState → Bool)
     (s : RowState) (h : Array (List Nat)) :=
   (List.range s.2.1.length).all fun b => (List.range b).all fun a =>
@@ -603,7 +2390,7 @@ end Edge120670.Checker
 
 namespace Edge120670.LowerBounds.Treeg5
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := 255
 def G : Word := 232
 def R : List Word := [170,204,240]
@@ -641,7 +2428,7 @@ end Edge120670.LowerBounds.Treeg5
 
 namespace Edge120670.LowerBounds.Treeg13
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := 65535
 def G : Word := 61120
 def R : List Word := [43690,52428,61680,65280]
@@ -679,7 +2466,7 @@ end Edge120670.LowerBounds.Treeg13
 
 namespace Edge120670.LowerBounds.Treeg49
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := v0
 def G : Word := v1
 def R : List Word := [v2,v3,v4,v5,v6]
@@ -717,7 +2504,7 @@ end Edge120670.LowerBounds.Treeg49
 
 namespace Edge120670.LowerBounds.Treeg11
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := 65535
 def G : Word := 61088
 def R : List Word := [43690,52428,61680,65280]
@@ -755,7 +2542,7 @@ end Edge120670.LowerBounds.Treeg11
 
 namespace Edge120670.LowerBounds.Treeg48
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := v0
 def G : Word := v31
 def R : List Word := [v2,v3,v4,v5,v6]
@@ -827,7 +2614,7 @@ end Edge120670.LowerBounds.Treeg48
 
 namespace Edge120670.LowerBounds.Treeg66
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := v0
 def G : Word := v52
 def R : List Word := [v2,v3,v4,v5,v6]
@@ -865,7 +2652,7 @@ end Edge120670.LowerBounds.Treeg66
 
 namespace Edge120670.LowerBounds.Treeg58
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := v0
 def G : Word := v57
 def R : List Word := [v2,v3,v4,v5,v6]
@@ -937,7 +2724,7 @@ end Edge120670.LowerBounds.Treeg58
 
 namespace Edge120670.LowerBounds.Treeg97
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 def M : Word := v83
 def G : Word := v84
 def R : List Word := [v85,v86,v87,v88,v89,v90]
@@ -1006,7 +2793,7 @@ end Edge120670.LowerBounds.Treeg97
 
 namespace Edge120670.LowerBounds.Combined
 open Edge120670.Checker
-open PEqualNP.Outside.L_meta_11237
+open Engine
 set_option maxRecDepth 24000 in
 set_option maxHeartbeats 8000000 in
 theorem restrictionBound0 : BinLower 15 [10,12] 8 1 := by
@@ -1598,7 +3385,7 @@ theorem restrictionBound31 : BinLower ((v223*v224+v225)*v224+v226) [((v227*v224+
 end Edge120670.LowerBounds.Combined
 
 namespace Edge120670
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.Outside.L_meta_11237
+open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity Engine
 def F (x : Fin 8 → Bool) := decide (∃ i < ([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).length / 2, (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i) 0) false = true ∧ (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i + 1) 0) false = true)
 def witness : Circuit := ⟨[⟨.or, [2,1]⟩,⟨.or, [5,3]⟩,⟨.or, [7,6]⟩,⟨.or, [8,0]⟩,⟨.or, [8,7]⟩,⟨.or, [0,10]⟩,⟨.or, [10,5]⟩,⟨.and, [12,4]⟩,⟨.and, [13,9]⟩,⟨.and, [14,11]⟩,⟨.or, [16,15]⟩,⟨.or, [18,17]⟩],19⟩
 theorem mono : Monotone2 witness := by simp [Monotone2,witness]
@@ -1673,7 +3460,7 @@ theorem eval_witness : ∀ x : Fin 8 → Bool, witness.eval (List.ofFn x) = F x 
 end Edge120670
 
 namespace Edge120670
-open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity PEqualNP.Outside.L_meta_11237
+open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity Engine
 theorem binaryCostBound {n : Nat} (raw : List (BitVec (2 ^ n))) (goal : BitVec (2 ^ n)) (min : Nat)
     (f : (Fin n → Bool) → Bool)
     (hRaw : hcsCheckPow (fun r => (raw.map fun v => v.getLsbD r) == List.ofFn fun j : Fin n => r.testBit j.val) n 0 = true)
@@ -1720,15 +3507,17 @@ theorem binaryCostBound {n : Nat} (raw : List (BitVec (2 ^ n))) (goal : BitVec (
 theorem lower : BinLower (fullMask 256) (bank.map BitVec.toNat) goal.toNat 11 := Edge120670.LowerBounds.Combined.restrictionBound31
 end Edge120670
 
+end PEqualNP.Outside.L_meta_120670_aux
+
 set_option maxRecDepth 24000 in
 set_option maxHeartbeats 8000000 in
 theorem PEqualNP.Outside.L_meta_120670 : ∀ (gates : List PEqualNP.CircuitLowerBounds.Gate) (o : ℕ), (∀ g ∈ gates, (g.op = PEqualNP.CircuitLowerBounds.GateOp.and ∨ g.op = PEqualNP.CircuitLowerBounds.GateOp.or ∨ g.op = PEqualNP.CircuitLowerBounds.GateOp.not) ∧ g.inputs.length ≤ 2) → (∀ i j : Fin gates.length, (gates.get i).op = PEqualNP.CircuitLowerBounds.GateOp.not → (gates.get j).op = PEqualNP.CircuitLowerBounds.GateOp.not → i = j) → (∀ x : Fin 8 → Bool, PEqualNP.CircuitLowerBounds.Circuit.eval ⟨gates, o⟩ (List.ofFn x) = decide (∃ i < ([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).length / 2, (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i) 0) false = true ∧ (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i + 1) 0) false = true)) → ∃ (gates' : List PEqualNP.CircuitLowerBounds.Gate) (o' : ℕ), (∀ g ∈ gates', (g.op = PEqualNP.CircuitLowerBounds.GateOp.and ∨ g.op = PEqualNP.CircuitLowerBounds.GateOp.or) ∧ g.inputs.length ≤ 2) ∧ gates'.length ≤ gates.length ∧ ∀ x : Fin 8 → Bool, PEqualNP.CircuitLowerBounds.Circuit.eval ⟨gates', o'⟩ (List.ofFn x) = decide (∃ i < ([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).length / 2, (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i) 0) false = true ∧ (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 2, 5, 0, 6, 1, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 7] : List ℕ).getD (2 * i + 1) 0) false = true) := by
   intro gs o legal _ ev
-  have lb := Edge120670.binaryCostBound Edge120670.bank Edge120670.goal 11 Edge120670.F
-    Edge120670.rawOK Edge120670.targetOK Edge120670.lower gs o legal ev
+  have lb := PEqualNP.Outside.L_meta_120670_aux.Edge120670.binaryCostBound PEqualNP.Outside.L_meta_120670_aux.Edge120670.bank PEqualNP.Outside.L_meta_120670_aux.Edge120670.goal 11 PEqualNP.Outside.L_meta_120670_aux.Edge120670.F
+    PEqualNP.Outside.L_meta_120670_aux.Edge120670.rawOK PEqualNP.Outside.L_meta_120670_aux.Edge120670.targetOK PEqualNP.Outside.L_meta_120670_aux.Edge120670.lower gs o legal ev
   -- With eleven binary gates already required, a shorter circuit has no NOT gate.
   by_cases big : 12 ≤ gs.length
-  · exact ⟨Edge120670.witness.gates, Edge120670.witness.output, Edge120670.mono, big, Edge120670.eval_witness⟩
+  · exact ⟨PEqualNP.Outside.L_meta_120670_aux.Edge120670.witness.gates, PEqualNP.Outside.L_meta_120670_aux.Edge120670.witness.output, PEqualNP.Outside.L_meta_120670_aux.Edge120670.mono, big, PEqualNP.Outside.L_meta_120670_aux.Edge120670.eval_witness⟩
   · refine ⟨gs,o,?_,le_rfl,ev⟩
     intro g hg
     obtain ⟨hop,hlen⟩ := legal g hg
@@ -1736,5 +3525,5 @@ theorem PEqualNP.Outside.L_meta_120670 : ∀ (gates : List PEqualNP.CircuitLower
     rcases hop with h | h | h
     · exact Or.inl h
     · exact Or.inr h
-    · have loss := PEqualNP.Outside.L_meta_11237.countNonNot_le_sub (show ∃ v ∈ gs, v.op = .not from ⟨g,hg,h⟩)
+    · have loss := PEqualNP.Outside.L_meta_120670_aux.Engine.countNonNot_le_sub (show ∃ v ∈ gs, v.op = .not from ⟨g,hg,h⟩)
       omega
